@@ -1,14 +1,17 @@
-<h1>
-  <img src="vortex-mono75.svg" width="32" height="32" align="absmiddle" alt="Mono 75 v1 Logo" />
-  VortexSeries Mono 75 v1 Control Center
-</h1>
+<p align="center">
+  <img src="vortex-mono75.svg" width="128" alt="VortexSeries Mono 75 v1 Logo" />
+</p>
 
-An open-source Linux (and Windows) desktop control utility and HID driver for the **VortexSeries Mono 75 v1** mechanical keyboard (`0x1a2c:0x6380`), built with Python and PySide6.
+<h1 align="center">VortexSeries Mono 75 v1 Control Center</h1>
+
+<p align="center">
+  An open-source Linux (and Windows) desktop control utility and HID driver for the <strong>VortexSeries Mono 75 v1</strong> mechanical keyboard (<code>0x1a2c:0x6380</code>), built with Python and PySide6.
+</p>
 
 ![Home / Key Test](screenshot/home.png)
 
 <details>
-<summary>More screenshots (Lighting, Keybinds, Smart Utilities)</summary>
+<summary>More screenshots (Lighting, Keybinds, Macros, Smart Utilities, Settings)</summary>
 
 <br />
 
@@ -18,8 +21,14 @@ An open-source Linux (and Windows) desktop control utility and HID driver for th
 **Visual Keybinds & Media Picker**
 ![Keybinds](screenshot/keybinds.png)
 
+**Onboard Macros**
+![Macros](screenshot/macros.png)
+
 **Smart Utilities**
 ![Smart Utilities](screenshot/utilities.png)
+
+**Settings**
+![Settings](screenshot/settings.png)
 
 </details>
 
