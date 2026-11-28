@@ -1,0 +1,15 @@
+# Template desktop entry — run ./install_desktop.sh or use Settings -> Install Launcher
+# to install with the exact path to your local checkout.
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=VortexSeries Mono 75 v1
+GenericName=Keyboard Control Center
+Comment=Control Center for VortexSeries Mono 75 v1 mechanical keyboard
+Exec=python3 vortex_gui.py
+Icon=vortex-mono75
+Terminal=false
+Categories=Utility;HardwareSettings;Settings;
+Keywords=keyboard;vortex;mono75;backlight;hid;macros;keybinds;
+StartupWMClass=vortex-mono75
+StartupNotify=false

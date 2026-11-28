@@ -1,0 +1,10 @@
+# udev rules for VortexSeries Mono 75 v1 (VID 0x1a2c, PID 0x6380)
+#
+# Install:
+#   sudo cp 99-vortex-mono75.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=usb --subsystem-match=input
+
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a2c", ATTRS{idProduct}=="6380", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1a2c", ATTR{idProduct}=="6380", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="1a2c", ATTRS{idProduct}=="6380", MODE="0664", TAG+="uaccess"

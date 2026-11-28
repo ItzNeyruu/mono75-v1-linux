@@ -1,0 +1,12 @@
+# udev rules for VortexSeries Mono 75 v1 (China Resource Semico Co., Ltd - 1a2c:6380)
+# Must be numbered < 73 (e.g. 70-) so systemd's 73-seat-late.rules processes TAG+="uaccess".
+#
+# Install on Arch / CachyOS:
+#   sudo cp 70-vortex-mono75.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=usb --subsystem-match=input
+
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a2c", ATTRS{idProduct}=="6380", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1a2c", ATTR{idProduct}=="6380", MODE="0660", TAG+="uaccess"
+# Grants read access to this keyboard's /dev/input/event* node for Wayland WPM & Auto-Dim wake
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="1a2c", ATTRS{idProduct}=="6380", MODE="0660", TAG+="uaccess"
