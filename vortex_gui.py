@@ -1468,17 +1468,29 @@ class VortexBacklightWindow(QMainWindow):
         nav_col.setContentsMargins(10, 14, 10, 12)
         nav_col.setSpacing(4)
 
-        # Brand header
+        # Brand header (crisp SVG logo + app title)
+        brand_row = QHBoxLayout()
+        brand_row.setContentsMargins(6, 0, 6, 8)
+        brand_row.setSpacing(9)
+
+        logo_lbl = QLabel()
+        logo_lbl.setFixedSize(28, 28)
+        logo_lbl.setStyleSheet("background: transparent; border: none;")
+        logo_lbl.setPixmap(self.windowIcon().pixmap(QSize(28, 28)))
+
         brand_box = QVBoxLayout()
-        brand_box.setContentsMargins(6, 0, 6, 8)
-        brand_box.setSpacing(2)
+        brand_box.setContentsMargins(0, 0, 0, 0)
+        brand_box.setSpacing(1)
         brand_lbl = QLabel("Mono 75 v1")
         brand_lbl.setObjectName("SidebarBrand")
         brand_sub = QLabel(f"USB {VID:04X}:{PID:04X}")
         brand_sub.setObjectName("SidebarSub")
         brand_box.addWidget(brand_lbl)
         brand_box.addWidget(brand_sub)
-        nav_col.addLayout(brand_box)
+
+        brand_row.addWidget(logo_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        brand_row.addLayout(brand_box, 1)
+        nav_col.addLayout(brand_row)
 
         top_sep = QFrame()
         top_sep.setFixedHeight(1)
