@@ -1,8 +1,8 @@
+<h1 align="center">VortexSeries Mono 75 v1 Control Center</h1>
+
 <p align="center">
   <img src="vortex-mono75.svg" width="128" alt="VortexSeries Mono 75 v1 Logo" />
 </p>
-
-<h1 align="center">VortexSeries Mono 75 v1 Control Center</h1>
 
 <p align="center">
   An open-source Linux (and Windows) desktop control utility and HID driver for the <strong>VortexSeries Mono 75 v1</strong> mechanical keyboard (<code>0x1a2c:0x6380</code>), built with Python and PySide6.
