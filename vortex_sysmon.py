@@ -13,7 +13,6 @@ from __future__ import annotations
 import os
 import select
 import struct
-import sys
 import threading
 import time
 from collections import deque
@@ -79,7 +78,7 @@ class MetricSample:
 
 
 # ---------------------------------------------------------------------------
-# Cross-platform Global Keystroke Counter for Typing Speed (WPM)
+# Linux Global Keystroke Counter for Typing Speed (WPM)
 # ---------------------------------------------------------------------------
 
 def _is_linux_keyboard_event_node(event_name: str) -> bool:
@@ -119,8 +118,6 @@ def find_readable_linux_keyboards() -> tuple[list[str], int]:
 
 def find_readable_vortex_hidraw() -> list[tuple[str, int]]:
     """Return accessible (path, interface_number) hidraw nodes for the Mono 75 v1 keyboard."""
-    if not sys.platform.startswith("linux"):
-        return []
     out: list[tuple[str, int]] = []
     for dev in enumerate_hidraw():
         path = str(dev.get("path", ""))
@@ -133,10 +130,10 @@ def find_readable_vortex_hidraw() -> list[tuple[str, int]]:
 class TypingSpeedTracker:
     """Tracks global keypresses in a rolling 5s window to compute live WPM.
 
-    Backends:
-      - Linux (Wayland/X11): native `/dev/input/event*` reader (zero extra deps; also
-        compatible with `evdev` permissions). Falls back to `pynput` on X11 if installed.
-      - Windows / macOS: `pynput.keyboard.Listener`.
+    Backends (Linux Wayland/X11):
+      - Native `/dev/input/event*` reader (zero extra deps)
+      - Passive Mono 75 v1 `/dev/hidraw*` reader (works on Wayland with udev rules)
+      - Optional `pynput` fallback on X11 if installed
     """
 
     def __init__(self, window_sec: float = WPM_WINDOW_SEC) -> None:
@@ -169,53 +166,45 @@ class TypingSpeedTracker:
             return
         self._stop_event.clear()
 
-        if sys.platform.startswith("linux"):
-            readable, total = find_readable_linux_keyboards()
-            if readable:
-                self._available = True
-                self._status = f"evdev ({len(readable)} keyboard{'s' if len(readable) != 1 else ''})"
-                self._thread = threading.Thread(
-                    target=self._linux_evdev_loop,
-                    args=(readable,),
-                    name="VortexWpmEvdev",
-                    daemon=True,
-                )
-                self._thread.start()
-                return
-
-            # Passive hidraw tap on Mono 75 v1 (works on Wayland with existing hidraw udev rule!)
-            hidraw_devs = find_readable_vortex_hidraw()
-            if hidraw_devs:
-                self._available = True
-                self._status = "hidraw (Mono 75 v1)"
-                self._thread = threading.Thread(
-                    target=self._linux_hidraw_loop,
-                    args=(hidraw_devs,),
-                    name="VortexWpmHidraw",
-                    daemon=True,
-                )
-                self._thread.start()
-                return
-
-            # Try pynput fallback (works on X11)
-            if self._try_start_pynput():
-                return
-
-            self._available = False
-            if total > 0:
-                self._status = (
-                    "No /dev/input or hidraw read access — install 99-vortex-mono75.rules or "
-                    "run: sudo usermod -aG input $USER"
-                )
-            else:
-                self._status = "No keyboard input device found"
+        readable, total = find_readable_linux_keyboards()
+        if readable:
+            self._available = True
+            self._status = f"evdev ({len(readable)} keyboard{'s' if len(readable) != 1 else ''})"
+            self._thread = threading.Thread(
+                target=self._linux_evdev_loop,
+                args=(readable,),
+                name="VortexWpmEvdev",
+                daemon=True,
+            )
+            self._thread.start()
             return
 
-        # Windows / macOS
+        # Passive hidraw tap on Mono 75 v1 (works on Wayland with existing hidraw udev rule)
+        hidraw_devs = find_readable_vortex_hidraw()
+        if hidraw_devs:
+            self._available = True
+            self._status = "hidraw (Mono 75 v1)"
+            self._thread = threading.Thread(
+                target=self._linux_hidraw_loop,
+                args=(hidraw_devs,),
+                name="VortexWpmHidraw",
+                daemon=True,
+            )
+            self._thread.start()
+            return
+
+        # Optional pynput fallback (works on X11)
         if self._try_start_pynput():
             return
+
         self._available = False
-        self._status = "Install `pynput` (`pip install pynput`) for global WPM"
+        if total > 0:
+            self._status = (
+                "No /dev/input or hidraw read access — install 99-vortex-mono75.rules or "
+                "run: sudo usermod -aG input $USER"
+            )
+        else:
+            self._status = "No keyboard input device found"
 
     def _try_start_pynput(self) -> bool:
         try:
@@ -449,8 +438,8 @@ def format_net_speed(mbps: float) -> str:
 # ---------------------------------------------------------------------------
 
 def read_cpu_temperature() -> tuple[float | None, str]:
-    """Read CPU temperature in Celsius cross-platform."""
-    if sys.platform.startswith("linux") and psutil is not None and hasattr(psutil, "sensors_temperatures"):
+    """Read Linux CPU temperature in Celsius via psutil/lm-sensors."""
+    if psutil is not None and hasattr(psutil, "sensors_temperatures"):
         try:
             temps = psutil.sensors_temperatures()
         except Exception:
@@ -494,28 +483,7 @@ def read_cpu_temperature() -> tuple[float | None, str]:
                 if valid:
                     return float(valid[0].current), f"{chip} · {valid[0].label or 'Sensor'}"
 
-        return None, "No CPU temperature sensor found"
-
-    if sys.platform.startswith("win"):
-        try:
-            import wmi  # type: ignore
-
-            w = wmi.WMI(namespace=r"root\wmi")
-            zones = w.MSAcpi_ThermalZoneTemperature()
-            readings = []
-            for z in zones:
-                raw_dk = getattr(z, "CurrentTemperature", None)
-                if raw_dk is not None:
-                    celsius = (float(raw_dk) / 10.0) - 273.15
-                    if 0.0 < celsius < 150.0:
-                        readings.append(celsius)
-            if readings:
-                return max(readings), "WMI ThermalZone"
-        except Exception:
-            pass
-        return None, "Windows thermal sensor unavailable (needs WMI/admin)"
-
-    return None, "Temperature sensors unsupported on this OS"
+    return None, "No CPU temperature sensor found"
 
 
 def temp_to_percent(temp_c: float, temp_limit_c: int = TEMP_LIMIT_DEFAULT_C) -> float:
@@ -551,20 +519,19 @@ def read_metric(
     if metric == "wpm":
         if wpm_tracker is None:
             # Idle preview probe without spawning background thread
-            if sys.platform.startswith("linux"):
-                readable, total = find_readable_linux_keyboards()
-                if readable:
-                    return MetricSample("wpm", True, 0.0, "0 WPM", f"evdev · Target {wpm_target} WPM")
-                if find_readable_vortex_hidraw():
-                    return MetricSample("wpm", True, 0.0, "0 WPM", f"hidraw · Target {wpm_target} WPM")
-                if total > 0:
-                    return MetricSample(
-                        "wpm",
-                        False,
-                        0.0,
-                        "N/A",
-                        "No /dev/input or hidraw access — install 99-vortex-mono75.rules",
-                    )
+            readable, total = find_readable_linux_keyboards()
+            if readable:
+                return MetricSample("wpm", True, 0.0, "0 WPM", f"evdev · Target {wpm_target} WPM")
+            if find_readable_vortex_hidraw():
+                return MetricSample("wpm", True, 0.0, "0 WPM", f"hidraw · Target {wpm_target} WPM")
+            if total > 0:
+                return MetricSample(
+                    "wpm",
+                    False,
+                    0.0,
+                    "N/A",
+                    "No /dev/input or hidraw access — install 99-vortex-mono75.rules",
+                )
             return MetricSample("wpm", True, 0.0, "0 WPM", f"Target {wpm_target} WPM")
 
         if not wpm_tracker.available:

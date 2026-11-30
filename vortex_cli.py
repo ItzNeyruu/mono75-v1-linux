@@ -35,7 +35,7 @@ def parse_int(value: str) -> int:
 
 
 def list_all_devices(backend: str) -> None:
-    if sys.platform.startswith("linux") and backend in ("auto", "hidraw"):
+    if backend in ("auto", "hidraw"):
         raw_devs = enumerate_hidraw()
         print(f"[hidraw] Found {len(raw_devs)} endpoint(s) for {VID:04x}:{PID:04x}:")
         for idx, dev in enumerate(raw_devs):
@@ -115,7 +115,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--backend",
         choices=("auto", "hidraw", "hidapi"),
         default="auto",
-        help="Transport backend ('auto' uses native hidraw on Linux and hidapi on Windows/macOS).",
+        help="Transport backend ('auto' uses native Linux hidraw; 'hidapi' is an optional fallback).",
     )
     parser.add_argument(
         "--interface",

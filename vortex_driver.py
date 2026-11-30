@@ -339,8 +339,8 @@ def build_music_report(level: int, submode: int = MUSIC_SUBMODE_1) -> bytes:
     """Build the 64-byte HID Feature Report payload for Music Rhythm streaming.
 
     Byte[5] selects Music Mode 1 (0x01, uniform pulse) or Music Mode 2 (0x02, equalizer).
-    Byte[6] is quantized to an even integer in [0x00, 0x7E] matching the official
-    Windows driver's strictly-even stream values.
+    Byte[6] is quantized to an even integer in [0x00, 0x7E] matching the firmware's
+    strictly-even stream values.
     """
     if submode not in MUSIC_SUBMODES:
         raise ValueError(f"Music submode must be 1 or 2, got {submode}")
@@ -788,7 +788,7 @@ def send_report_hidraw(payload: bytes, interface: int = DEFAULT_INTERFACE) -> st
 
 
 # ---------------------------------------------------------------------------
-# Cross-platform hidapi backend (Windows / macOS / Linux)
+# Optional hidapi backend fallback (native /dev/hidraw is used by default)
 # ---------------------------------------------------------------------------
 
 def import_hid() -> Any:
@@ -820,7 +820,7 @@ def select_hidapi_candidates(
     if exact_iface:
         filtered = exact_iface
     elif devices and all(d.get("interface_number", -1) == -1 for d in devices):
-        # Backend does not populate interface_number (e.g. macOS IOKit); match vendor usage page strictly.
+        # Backend did not populate interface_number; match vendor usage page strictly.
         target_up = usage_page if usage_page is not None else TARGET_USAGE_PAGE
         filtered = [d for d in devices if d.get("usage_page") == target_up]
     else:
@@ -938,8 +938,6 @@ class VortexStreamSession:
     def open(self, probe: bool = True) -> None:
         self.close()
         if self._controller.uses_hidraw:
-            if not sys.platform.startswith("linux"):
-                raise VortexDeviceError("hidraw backend is only supported on Linux.")
             devices = enumerate_hidraw()
             if not devices:
                 raise VortexDeviceError(
@@ -1303,9 +1301,7 @@ class VortexController:
 
     @property
     def uses_hidraw(self) -> bool:
-        return self.backend == "hidraw" or (
-            self.backend == "auto" and sys.platform.startswith("linux")
-        )
+        return self.backend in ("auto", "hidraw")
 
     def detect_device(self) -> DeviceStatus:
         if self.uses_hidraw:
@@ -1399,8 +1395,6 @@ class VortexController:
                 self._wait_io_cooldown(cooldown)
                 try:
                     if self.uses_hidraw:
-                        if not sys.platform.startswith("linux"):
-                            raise VortexDeviceError("hidraw backend is only supported on Linux.")
                         dev_path, iface, rc = _send_report_hidraw_ex(
                             payload, interface=self.interface
                         )
@@ -1547,10 +1541,7 @@ class VortexController:
 # ---------------------------------------------------------------------------
 
 def get_config_path() -> Path:
-    if sys.platform.startswith("win"):
-        base = Path(os.environ.get("APPDATA", Path.home()))
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     return base / "vortexmono" / "config.json"
 
 

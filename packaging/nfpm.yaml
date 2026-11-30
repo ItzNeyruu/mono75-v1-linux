@@ -14,7 +14,7 @@ homepage: "https://github.com/ItzNeyruu/mono75-v1-linux"
 license: "MIT"
 
 contents:
-  - src: ../dist/mono75-control/
+  - src: ./dist/mono75-control/
     dst: /opt/mono75-v1-linux
     type: tree
 
@@ -22,23 +22,23 @@ contents:
     dst: /usr/bin/mono75-control
     type: symlink
 
-  - src: ../99-vortex-mono75.rules
+  - src: ./99-vortex-mono75.rules
     dst: /etc/udev/rules.d/99-vortex-mono75.rules
     file_info:
       mode: 0644
 
-  - src: ./vortex-mono75.desktop
+  - src: ./packaging/vortex-mono75.desktop
     dst: /usr/share/applications/vortex-mono75.desktop
     file_info:
       mode: 0644
 
-  - src: ../vortex-mono75.svg
+  - src: ./vortex-mono75.svg
     dst: /usr/share/icons/hicolor/scalable/apps/vortex-mono75.svg
     file_info:
       mode: 0644
 
 scripts:
-  postinstall: ./postinstall.sh
+  postinstall: ./packaging/postinstall.sh
 
 overrides:
   deb:

@@ -63,7 +63,7 @@ except ImportError:
         "Error: PySide6 is required for the GUI.\n"
         "  - Arch / CachyOS (recommended): sudo pacman -S pyside6\n"
         "    (then run with system python3, or create venv with --system-site-packages)\n"
-        "  - pip (Windows / venv):         pip install PySide6",
+        "  - pip (venv):                   pip install PySide6",
         file=sys.stderr,
     )
     raise SystemExit(1)
@@ -2658,38 +2658,37 @@ class VortexBacklightWindow(QMainWindow):
         autostart_hint.setWordWrap(True)
         desk_layout.addWidget(autostart_hint)
 
-        if sys.platform.startswith("linux"):
-            launch_div = QFrame()
-            launch_div.setFixedHeight(1)
-            launch_div.setStyleSheet("background-color: #2a2a2a;")
-            desk_layout.addWidget(launch_div)
+        launch_div = QFrame()
+        launch_div.setFixedHeight(1)
+        launch_div.setStyleSheet("background-color: #2a2a2a;")
+        desk_layout.addWidget(launch_div)
 
-            launch_row = QHBoxLayout()
-            launch_row.setSpacing(12)
-            launch_col = QVBoxLayout()
-            launch_col.setSpacing(2)
-            launch_lbl = QLabel("Application Launcher (.desktop)")
-            launch_lbl.setObjectName("ControlLabel")
-            self.launcher_status_lbl = QLabel(
-                "Installed in ~/.local/share/applications/vortex-mono75.desktop"
-                if is_linux_launcher_installed()
-                else "Install desktop entry & SVG icon for KDE Plasma / application menu."
-            )
-            self.launcher_status_lbl.setObjectName("ControlHint")
-            self.launcher_status_lbl.setWordWrap(True)
-            launch_col.addWidget(launch_lbl)
-            launch_col.addWidget(self.launcher_status_lbl)
+        launch_row = QHBoxLayout()
+        launch_row.setSpacing(12)
+        launch_col = QVBoxLayout()
+        launch_col.setSpacing(2)
+        launch_lbl = QLabel("Application Launcher (.desktop)")
+        launch_lbl.setObjectName("ControlLabel")
+        self.launcher_status_lbl = QLabel(
+            "Installed in ~/.local/share/applications/vortex-mono75.desktop"
+            if is_linux_launcher_installed()
+            else "Install desktop entry & SVG icon for KDE Plasma / application menu."
+        )
+        self.launcher_status_lbl.setObjectName("ControlHint")
+        self.launcher_status_lbl.setWordWrap(True)
+        launch_col.addWidget(launch_lbl)
+        launch_col.addWidget(self.launcher_status_lbl)
 
-            self.install_launcher_btn = QPushButton(
-                "Reinstall Launcher" if is_linux_launcher_installed() else "Install Launcher"
-            )
-            self.install_launcher_btn.setObjectName("IconButton")
-            self.install_launcher_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.install_launcher_btn.clicked.connect(self._on_install_launcher_clicked)
+        self.install_launcher_btn = QPushButton(
+            "Reinstall Launcher" if is_linux_launcher_installed() else "Install Launcher"
+        )
+        self.install_launcher_btn.setObjectName("IconButton")
+        self.install_launcher_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.install_launcher_btn.clicked.connect(self._on_install_launcher_clicked)
 
-            launch_row.addLayout(launch_col, 1)
-            launch_row.addWidget(self.install_launcher_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-            desk_layout.addLayout(launch_row)
+        launch_row.addLayout(launch_col, 1)
+        launch_row.addWidget(self.install_launcher_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        desk_layout.addLayout(launch_row)
 
         layout.addWidget(desk_card)
 

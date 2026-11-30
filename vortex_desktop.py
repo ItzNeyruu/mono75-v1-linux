@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Desktop integration helpers for VortexSeries Mono 75 v1 Control Center.
+"""Linux desktop integration helpers for VortexSeries Mono 75 v1 Control Center.
 
 Provides:
   - Bundled SVG icon resolution (vortex-mono75.svg)
-  - Cross-platform Auto-Start management:
-      * Linux:   ~/.config/autostart/vortex-mono75.desktop (--minimized)
-      * Windows: HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run (--minimized)
-  - Linux Application Launcher installation:
+  - Login Auto-Start management:
+      * ~/.config/autostart/vortex-mono75.desktop (--minimized)
+  - Application Launcher installation:
       * ~/.local/share/applications/vortex-mono75.desktop
       * ~/.local/share/icons/hicolor/scalable/apps/vortex-mono75.svg
   - Single-instance IPC guard via QLocalServer / QLocalSocket
@@ -29,7 +28,6 @@ APP_DESKTOP_ID = "vortex-mono75"
 APP_DISPLAY_NAME = "VortexSeries Mono 75 v1"
 APP_COMMENT = "Control Center for VortexSeries Mono 75 v1 mechanical keyboard"
 SINGLE_INSTANCE_KEY = "vortex_mono75_control_center_ipc_v1"
-WINDOWS_RUN_VALUE_NAME = "VortexMono75ControlCenter"
 
 
 def project_root() -> Path:
@@ -45,8 +43,7 @@ def get_svg_icon_path() -> Path:
     if meipass:
         candidates.append(Path(meipass) / filename)
     candidates.append(project_root() / filename)
-    if sys.platform.startswith("linux"):
-        candidates.append(Path("/usr/share/icons/hicolor/scalable/apps") / filename)
+    candidates.append(Path("/usr/share/icons/hicolor/scalable/apps") / filename)
     for path in candidates:
         if path.is_file():
             return path
@@ -58,7 +55,7 @@ def build_exec_command(minimized: bool = False) -> list[str]:
     if getattr(sys, "frozen", False):
         sys_bin = Path("/usr/bin/mono75-control")
         exe_real = Path(sys.executable).resolve()
-        if sys.platform.startswith("linux") and sys_bin.exists() and sys_bin.resolve() == exe_real:
+        if sys_bin.exists() and sys_bin.resolve() == exe_real:
             cmd = [str(sys_bin)]
         else:
             cmd = [str(exe_real)]
@@ -122,8 +119,6 @@ def get_linux_icon_install_path() -> Path:
 
 
 def is_linux_launcher_installed() -> bool:
-    if not sys.platform.startswith("linux"):
-        return False
     return (
         get_linux_applications_path().is_file()
         or Path(f"/usr/share/applications/{APP_DESKTOP_ID}.desktop").is_file()
@@ -132,9 +127,6 @@ def is_linux_launcher_installed() -> bool:
 
 def install_linux_desktop_launcher() -> tuple[bool, str]:
     """Install the .desktop launcher and SVG icon into ~/.local/share/ for KDE/GNOME."""
-    if not sys.platform.startswith("linux"):
-        return False, "Desktop launcher installation is only needed on Linux."
-
     try:
         src_svg = get_svg_icon_path()
         dst_svg = get_linux_icon_install_path()
@@ -179,77 +171,33 @@ def install_linux_desktop_launcher() -> tuple[bool, str]:
 
 
 def is_autostart_enabled() -> bool:
-    """Check whether login auto-start is currently enabled on Linux or Windows."""
-    if sys.platform.startswith("linux"):
-        return get_linux_autostart_path().is_file()
-
-    if sys.platform.startswith("win"):
-        try:
-            import winreg  # type: ignore
-
-            with winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
-                r"Software\Microsoft\Windows\CurrentVersion\Run",
-                0,
-                winreg.KEY_READ,
-            ) as key:
-                winreg.QueryValueEx(key, WINDOWS_RUN_VALUE_NAME)
-                return True
-        except OSError:
-            return False
-
-    return False
+    """Check whether login auto-start (~/.config/autostart) is currently enabled."""
+    return get_linux_autostart_path().is_file()
 
 
 def set_autostart_enabled(enabled: bool) -> tuple[bool, str]:
-    """Enable or disable automatic launch on login (--minimized)."""
-    if sys.platform.startswith("linux"):
-        autostart_path = get_linux_autostart_path()
-        try:
-            if enabled:
-                autostart_path.parent.mkdir(parents=True, exist_ok=True)
-                # Ensure icon is available if already installed; otherwise point directly to SVG
-                dst_svg = get_linux_icon_install_path()
-                src_svg = get_svg_icon_path()
-                icon_val = APP_DESKTOP_ID if dst_svg.is_file() else (
-                    str(src_svg) if src_svg.is_file() else "input-keyboard"
-                )
-                autostart_path.write_text(
-                    render_desktop_entry(minimized=True, icon_value=icon_val, autostart=True),
-                    encoding="utf-8",
-                )
-                return True, f"Auto-start enabled ({autostart_path})"
+    """Enable or disable automatic launch on login (--minimized) via ~/.config/autostart."""
+    autostart_path = get_linux_autostart_path()
+    try:
+        if enabled:
+            autostart_path.parent.mkdir(parents=True, exist_ok=True)
+            # Ensure icon is available if already installed; otherwise point directly to SVG
+            dst_svg = get_linux_icon_install_path()
+            src_svg = get_svg_icon_path()
+            icon_val = APP_DESKTOP_ID if dst_svg.is_file() else (
+                str(src_svg) if src_svg.is_file() else "input-keyboard"
+            )
+            autostart_path.write_text(
+                render_desktop_entry(minimized=True, icon_value=icon_val, autostart=True),
+                encoding="utf-8",
+            )
+            return True, f"Auto-start enabled ({autostart_path})"
 
-            if autostart_path.exists():
-                autostart_path.unlink()
-            return True, "Auto-start disabled"
-        except OSError as exc:
-            return False, f"Failed to update auto-start: {exc}"
-
-    if sys.platform.startswith("win"):
-        try:
-            import winreg  # type: ignore
-
-            with winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
-                r"Software\Microsoft\Windows\CurrentVersion\Run",
-                0,
-                winreg.KEY_SET_VALUE,
-            ) as key:
-                if enabled:
-                    cmd_parts = build_exec_command(minimized=True)
-                    cmd_str = " ".join(f'"{p}"' if " " in p else p for p in cmd_parts)
-                    winreg.SetValueEx(key, WINDOWS_RUN_VALUE_NAME, 0, winreg.REG_SZ, cmd_str)
-                    return True, "Auto-start enabled (Windows Run registry)"
-                try:
-                    winreg.DeleteValue(key, WINDOWS_RUN_VALUE_NAME)
-                except FileNotFoundError:
-                    pass
-                return True, "Auto-start disabled"
-        except OSError as exc:
-            return False, f"Failed to update Windows auto-start: {exc}"
-
-    return False, f"Auto-start is not supported on {sys.platform}"
+        if autostart_path.exists():
+            autostart_path.unlink()
+        return True, "Auto-start disabled"
+    except OSError as exc:
+        return False, f"Failed to update auto-start: {exc}"
 
 
 class SingleInstanceGuard(QObject):

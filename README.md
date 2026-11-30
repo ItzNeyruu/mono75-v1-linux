@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  An open-source Linux (and Windows) desktop control utility and HID driver for the <strong>VortexSeries Mono 75 v1</strong> mechanical keyboard (<code>0x1a2c:0x6380</code>), built with Python and PySide6.
+  An open-source Linux desktop control utility and HID driver for the <strong>VortexSeries Mono 75 v1</strong> mechanical keyboard (<code>0x1a2c:0x6380</code>), built with Python and PySide6.
 </p>
 
 ![Home / Key Test](screenshot/home.png)
@@ -34,7 +34,7 @@
 
 ## Features
 
-- **Home / Key Test:** Procedural 75% ANSI key matrix with live held/tested highlighting, NKRO simultaneous key and peak counter, switch chatter detection (`< 35ms`), and dynamic key history strip. On Linux, reads directly from the Mono 75 v1 `hidraw` nodes so an internal laptop keyboard does not interfere.
+- **Home / Key Test:** Procedural 75% ANSI key matrix with live held/tested highlighting, NKRO simultaneous key and peak counter, switch chatter detection (`< 35ms`), and dynamic key history strip. Reads directly from the Mono 75 v1 Linux `hidraw` nodes so an internal laptop keyboard does not interfere.
 - **Lighting & Live Visualizers:** All 19 onboard backlight modes with brightness and speed controls, plus real-time **Music Mode 1** (uniform pulse), **Music Mode 2** (bottom-to-top row meter at 30 FPS), and **System Monitor** (CPU, RAM, Battery, CPU Temp with overheat blink alert, Typing Speed WPM, and Network throughput).
 - **Keybinds:** Visual 75% source selector and full target key/media picker with up to 12 onboard remaps, key disable (`0xA5`), and flash upload.
 - **Macros:** Onboard macro editor (up to 12 slots, 30 events per slot) with shortcut presets, text-to-macro builder, trigger key assignment, and flash upload.
@@ -74,7 +74,7 @@ cd mono75-v1-linux
 
 After installation, launch **VortexSeries Mono 75 v1** from your application menu or run `mono75-control` (`mono75-control --minimized` to start in the system tray).
 
-## Linux Installation (From Source)
+## Installation (From Source)
 
 ### 1. Install `udev` Rules
 
@@ -125,12 +125,6 @@ Run the helper script to install the `.desktop` entry and SVG icon into `~/.loca
 ```
 
 You can also install the launcher and toggle **Start Automatically on Login** directly from the **Settings** tab inside the app.
-
-## Windows Notes
-
-- Install dependencies with `pip install -r requirements.txt` (uses `hidapi` on Interface 1, Usage Page `0xFF01`).
-- Optional audio/system integrations on Windows use `PyAudioWPatch` / `soundcard` (Music Rhythm), `pycaw` + `comtypes` (Volume OSD & Mic Mute), `screen-brightness-control` / `wmi` (Brightness OSD), and `pynput` (Typing Speed WPM).
-- **Start Automatically on Login** manages an entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--minimized`.
 
 ## Disclaimer
 

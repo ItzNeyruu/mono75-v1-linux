@@ -1,18 +1,12 @@
-# Core dependencies
+# Core Linux dependencies
 PySide6>=6.7.0
 psutil>=5.9.0
-hidapi>=0.14.0
+
+# Optional: hidapi transport fallback (native Linux /dev/hidraw is used by default)
+# hidapi>=0.14.0
 
 # Optional: faster FFT for Music Rhythm (pure-Python fallback is built in)
 # numpy>=1.26.0
 
-# Optional: fallback typing-speed (WPM) input hook on Windows/X11
+# Optional: X11 fallback for Typing Speed (WPM) if /dev/input or hidraw is unavailable
 # pynput>=1.7.7
-
-# Optional Windows extras (Linux uses PipeWire/PulseAudio, sysfs backlight & D-Bus natively)
-# PyAudioWPatch>=0.2.12
-# soundcard>=0.4.3
-# pycaw>=20240210
-# comtypes>=1.4.0
-# wmi>=1.5.1
-# screen-brightness-control>=0.23.0

@@ -13,18 +13,16 @@ Features:
       * Chatter / Double-Tap Detector (< 35ms threshold on same key)
       * Rolling Key History strip (last 15 keys pressed)
       * Reset Test button
-  - Dual clean input handling:
-      * Cross-platform Qt keyPressEvent / keyReleaseEvent (ignoring isAutoRepeat())
-      * Optional passive Linux /dev/hidraw0 + /dev/hidraw3 reader (6KRO + full NKRO)
+  - Native Linux hidraw input handling:
+      * Passive Linux /dev/hidraw0 + /dev/hidraw3 reader (6KRO + full NKRO)
         for hardware-accurate timestamps, rollover, and Wayland-intercepted keys
-        without blocking normal OS use.
+        without blocking normal OS use or picking up an internal laptop keyboard.
 """
 
 from __future__ import annotations
 
 import os
 import select
-import sys
 import threading
 import time
 from collections import deque
@@ -53,7 +51,7 @@ from vortex_sysmon import find_readable_vortex_hidraw
 CHATTER_THRESHOLD_MS = 35.0
 HISTORY_MAX_ITEMS = 64
 
-# Cross-platform Qt.Key -> USB HID Usage Page 0x07 keycode mapping
+# Qt.Key -> USB HID Usage Page 0x07 keycode mapping
 _QT_KEY_TO_HID: dict[int, int] = {
     # Letters A..Z
     **{int(getattr(Qt.Key, f"Key_{chr(ord('A') + i)}")): 0x04 + i for i in range(26)},
@@ -125,37 +123,13 @@ _LINUX_SCAN_TO_MOD_HID: dict[int, int] = {
     134: 0xE7,  # KEY_RIGHTMETA (126 + 8)
 }
 
-# Windows virtual-key / scancode refinement for left/right modifiers
-_WIN_VK_TO_MOD_HID: dict[int, int] = {
-    0xA2: 0xE0,  # VK_LCONTROL
-    0xA3: 0xE4,  # VK_RCONTROL
-    0xA0: 0xE1,  # VK_LSHIFT
-    0xA1: 0xE5,  # VK_RSHIFT
-    0xA4: 0xE2,  # VK_LMENU
-    0xA5: 0xE6,  # VK_RMENU
-    0x5B: 0xE3,  # VK_LWIN
-    0x5C: 0xE7,  # VK_RWIN
-}
-
-
 def qt_event_to_hid_code(event: Any) -> int:
     """Resolve a Qt QKeyEvent into a Mono 75 v1 USB HID Usage Page 0x07 keycode."""
     scan = int(event.nativeScanCode() or 0)
-    vk = int(event.nativeVirtualKey() or 0)
     qt_key = int(event.key())
 
-    if sys.platform.startswith("linux") and scan in _LINUX_SCAN_TO_MOD_HID:
+    if scan in _LINUX_SCAN_TO_MOD_HID:
         return _LINUX_SCAN_TO_MOD_HID[scan]
-    if sys.platform.startswith("win"):
-        if vk in _WIN_VK_TO_MOD_HID:
-            return _WIN_VK_TO_MOD_HID[vk]
-        # Extended scancode check for Right Shift (0x36) / Right Ctrl / Right Alt
-        if qt_key == int(Qt.Key.Key_Shift) and scan == 0x36:
-            return 0xE5
-        if qt_key == int(Qt.Key.Key_Control) and scan == 0x11D:
-            return 0xE4
-        if qt_key == int(Qt.Key.Key_Alt) and scan == 0x138:
-            return 0xE6
 
     return _QT_KEY_TO_HID.get(qt_key, 0)
 
@@ -185,8 +159,6 @@ class _PassiveHidrawKeyTap:
         return self._active and self._thread is not None and self._thread.is_alive()
 
     def start(self) -> bool:
-        if not sys.platform.startswith("linux"):
-            return False
         if self.active:
             return True
         devices = find_readable_vortex_hidraw()
@@ -825,17 +797,13 @@ class KeyTestPage(QWidget):
                     self._held_codes, self._tested_codes, self._chatter_codes
                 )
                 self._refresh_stats()
-            if sys.platform.startswith("linux"):
-                self._on_input_source_changed("Disconnected")
+            self._on_input_source_changed("Disconnected")
             return
 
-        if sys.platform.startswith("linux"):
-            if self._hidraw_tap.active:
-                return
-            if not self._hidraw_tap.start():
-                self._on_input_source_changed("Disconnected")
-        else:
-            self._on_input_source_changed("Qt Input")
+        if self._hidraw_tap.active:
+            return
+        if not self._hidraw_tap.start():
+            self._on_input_source_changed("Disconnected")
 
     def stop(self) -> None:
         self._hidraw_tap.stop()
@@ -843,13 +811,13 @@ class KeyTestPage(QWidget):
     def _on_input_source_changed(self, source: str) -> None:
         self.subtitle_label.setText(source)
 
-    # --- Event ingestion (Mono 75 v1 hidraw-only on Linux; Qt fallback on Windows) ---
+    # --- Event ingestion (strictly Mono 75 v1 Linux hidraw) ---
 
     def handle_qt_key_event(self, event: Any) -> bool:
         """Swallow special keys while testing Mono 75 v1 so UI focus doesn't jump.
 
-        On Linux, key presses/releases are recorded strictly from Mono 75 v1's USB hidraw
-        nodes (VID 0x1A2C, PID 0x6380) so the laptop's internal keyboard is completely ignored.
+        Key presses/releases are recorded strictly from Mono 75 v1's Linux hidraw
+        nodes (VID 0x1A2C, PID 0x6380) so an internal laptop keyboard is completely ignored.
         """
         if not self._tab_active:
             return False
@@ -862,7 +830,7 @@ class KeyTestPage(QWidget):
                 int(Qt.Key.Key_1) <= qt_k <= int(Qt.Key.Key_6)
             ):
                 return False
-            if self._hidraw_tap.active or not sys.platform.startswith("linux"):
+            if self._hidraw_tap.active:
                 event.accept()
                 return True
             return False
@@ -880,34 +848,10 @@ class KeyTestPage(QWidget):
         ):
             return False
 
-        # On Linux: NEVER record Qt events (prevents internal laptop keyboard from triggering Key Test).
+        # NEVER record Qt events (prevents internal laptop keyboard from triggering Key Test).
         # Still consume the event while Mono 75 v1 is connected so Tab/Esc/Space/Enter/Arrows
         # pressed on the Mono 75 v1 don't shift Qt widget focus or activate buttons.
-        if sys.platform.startswith("linux"):
-            return self._hidraw_tap.active
-
-        # Non-Linux fallback (Windows / macOS): ignore OS auto-repeat and record Qt events
-        if event.isAutoRepeat():
-            return True
-
-        hid_code = qt_event_to_hid_code(event)
-        scan = int(event.nativeScanCode() or 0)
-        now = time.monotonic()
-
-        if hid_code != 0:
-            if etype == QEvent.Type.KeyPress:
-                self.record_key_down(hid_code, ts=now, scan_code=scan, source="Qt")
-            else:
-                self.record_key_up(hid_code)
-        elif etype == QEvent.Type.KeyPress:
-            key_text = event.text().strip() or f"QtKey 0x{qt_k:X}"
-            self._last_key_label = key_text
-            self._last_key_detail = f"Qt 0x{qt_k:X} · Scan {scan}"
-            self._total_presses += 1
-            self._history.append((key_text[:8], False))
-            self._refresh_stats()
-
-        return True
+        return self._hidraw_tap.active
 
     def _on_hidraw_key_event(self, hid_code: int, is_down: bool, ts: float) -> None:
         if not self._tab_active:

@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
-"""Cross-platform system audio loopback capture, FFT analyzer & 25 FPS HID streamer.
+"""Linux system audio loopback capture, FFT analyzer & 25 FPS HID streamer.
 
 Audio loopback backends (no microphone used):
-  - Linux (PipeWire / PulseAudio):
-      1. `parec --raw --device=@DEFAULT_MONITOR@` (zero Python audio deps!)
+  - PipeWire / PulseAudio:
+      1. `parec --raw --device=@DEFAULT_MONITOR@` (zero Python audio deps)
       2. `pw-record --raw -P '{ stream.capture.sink=true }'`
       3. `soundcard` (PulseAudio/PipeWire monitor fallback)
-      4. `sounddevice` (monitor device fallback)
-  - Windows (WASAPI loopback):
-      1. `pyaudiowpatch` (WASAPI loopback on default speakers)
-      2. `soundcard` (`include_loopback=True`)
-      3. `sounddevice` (WASAPI loopback fallback)
 
 DSP:
   - Uses `numpy.fft.rfft` when installed, or a fast zero-dependency 256-point
-    pure-Python radix-2 Cooley-Tukey FFT so Arch/CachyOS works out of the box.
+    pure-Python radix-2 Cooley-Tukey FFT so Linux distros work out of the box.
 """
 
 from __future__ import annotations
@@ -231,7 +226,7 @@ class SpectrumAnalyzer:
 
 
 # ---------------------------------------------------------------------------
-# Cross-platform audio loopback stream abstractions
+# Linux audio loopback stream abstractions
 # ---------------------------------------------------------------------------
 
 class AudioLoopbackError(RuntimeError):
@@ -307,70 +302,8 @@ class _SubprocessPcmLoopback(_BaseLoopbackReader):
                     pass
 
 
-class _PyAudioWpatchLoopback(_BaseLoopbackReader):
-    """Windows WASAPI loopback via `pyaudiowpatch`."""
-
-    def __init__(self) -> None:
-        import pyaudiowpatch as pyaudio  # type: ignore
-
-        self._pa = pyaudio.PyAudio()
-        try:
-            wasapi_info = self._pa.get_host_api_info_by_type(pyaudio.paWASAPI)
-            default_speakers = self._pa.get_device_info_by_index(
-                wasapi_info["defaultOutputDevice"]
-            )
-            if not default_speakers.get("isLoopbackDevice", False):
-                loopback = None
-                for dev in self._pa.get_loopback_device_info_generator():
-                    if default_speakers["name"] in dev["name"]:
-                        loopback = dev
-                        break
-                if loopback is None:
-                    raise AudioLoopbackError("No matching WASAPI loopback device found.")
-                default_speakers = loopback
-
-            self.sample_rate = int(default_speakers["defaultSampleRate"])
-            self._channels = max(1, int(default_speakers["maxInputChannels"]))
-            self.backend_name = f"WASAPI ({default_speakers['name']})"
-            self._stream = self._pa.open(
-                format=pyaudio.paInt16,
-                channels=self._channels,
-                rate=self.sample_rate,
-                frames_per_buffer=512,
-                input=True,
-                input_device_index=default_speakers["index"],
-            )
-        except Exception as exc:
-            self._pa.terminate()
-            raise AudioLoopbackError(f"WASAPI loopback init failed: {exc}") from exc
-
-    def read_chunk(self, num_frames: int) -> list[float]:
-        raw = self._stream.read(num_frames, exception_on_overflow=False)
-        pcm = array.array("h")
-        pcm.frombytes(raw)
-        inv = 1.0 / 32768.0
-        ch = self._channels
-        if ch == 1:
-            return [s * inv for s in pcm]
-        out: list[float] = []
-        for i in range(0, len(pcm) - ch + 1, ch):
-            out.append((pcm[i] + pcm[i + 1]) * 0.5 * inv)
-        return out
-
-    def close(self) -> None:
-        try:
-            self._stream.stop_stream()
-            self._stream.close()
-        except Exception:
-            pass
-        try:
-            self._pa.terminate()
-        except Exception:
-            pass
-
-
 class _SoundcardLoopback(_BaseLoopbackReader):
-    """Cross-platform loopback via `soundcard` (WASAPI on Windows, Pulse/PipeWire on Linux)."""
+    """Optional PipeWire/PulseAudio loopback fallback via `soundcard`."""
 
     def __init__(self) -> None:
         import soundcard as sc  # type: ignore
@@ -418,68 +351,49 @@ def _resolve_linux_monitor_device() -> str:
 
 
 def open_system_loopback() -> _BaseLoopbackReader:
-    """Open the best available system audio loopback reader for the current OS."""
+    """Open the best available Linux system audio loopback reader (PipeWire / PulseAudio)."""
     errors: list[str] = []
 
-    if sys.platform.startswith("linux"):
-        parec = shutil.which("parec")
-        if parec:
-            monitor = _resolve_linux_monitor_device()
-            cmd = [
-                parec,
-                "--raw",
-                f"--device={monitor}",
-                "--format=s16le",
-                f"--rate={SAMPLE_RATE}",
-                "--channels=1",
-                "--latency-msec=20",
-                "--process-time-msec=10",
-                "--client-name=VortexMono75",
-            ]
-            try:
-                return _SubprocessPcmLoopback(cmd, f"PipeWire/Pulse ({monitor})", SAMPLE_RATE)
-            except AudioLoopbackError as exc:
-                errors.append(str(exc))
-
-        pw_record = shutil.which("pw-record")
-        if pw_record:
-            cmd = [
-                pw_record,
-                "--raw",
-                "--rate",
-                str(SAMPLE_RATE),
-                "--channels",
-                "1",
-                "--format",
-                "s16",
-                "--latency",
-                "20ms",
-                "-P",
-                "{ stream.capture.sink=true }",
-                "-",
-            ]
-            try:
-                return _SubprocessPcmLoopback(cmd, "PipeWire (pw-record)", SAMPLE_RATE)
-            except AudioLoopbackError as exc:
-                errors.append(str(exc))
-
+    parec = shutil.which("parec")
+    if parec:
+        monitor = _resolve_linux_monitor_device()
+        cmd = [
+            parec,
+            "--raw",
+            f"--device={monitor}",
+            "--format=s16le",
+            f"--rate={SAMPLE_RATE}",
+            "--channels=1",
+            "--latency-msec=20",
+            "--process-time-msec=10",
+            "--client-name=VortexMono75",
+        ]
         try:
-            return _SoundcardLoopback()
-        except Exception as exc:
-            errors.append(f"soundcard: {exc}")
+            return _SubprocessPcmLoopback(cmd, f"PipeWire/Pulse ({monitor})", SAMPLE_RATE)
+        except AudioLoopbackError as exc:
+            errors.append(str(exc))
 
-        raise AudioLoopbackError(
-            "Unable to capture Linux system audio loopback. "
-            "Ensure PipeWire (`pipewire-pulse` / `parec`) is running. Details: "
-            + "; ".join(errors)
-        )
-
-    # Windows / macOS
-    if sys.platform.startswith("win"):
+    pw_record = shutil.which("pw-record")
+    if pw_record:
+        cmd = [
+            pw_record,
+            "--raw",
+            "--rate",
+            str(SAMPLE_RATE),
+            "--channels",
+            "1",
+            "--format",
+            "s16",
+            "--latency",
+            "20ms",
+            "-P",
+            "{ stream.capture.sink=true }",
+            "-",
+        ]
         try:
-            return _PyAudioWpatchLoopback()
-        except Exception as exc:
-            errors.append(f"pyaudiowpatch: {exc}")
+            return _SubprocessPcmLoopback(cmd, "PipeWire (pw-record)", SAMPLE_RATE)
+        except AudioLoopbackError as exc:
+            errors.append(str(exc))
 
     try:
         return _SoundcardLoopback()
@@ -487,9 +401,9 @@ def open_system_loopback() -> _BaseLoopbackReader:
         errors.append(f"soundcard: {exc}")
 
     raise AudioLoopbackError(
-        "No system audio loopback backend available. "
-        "On Windows, install `pip install PyAudioWPatch` or `pip install soundcard`. "
-        "Details: " + "; ".join(errors)
+        "Unable to capture Linux system audio loopback. "
+        "Ensure PipeWire (`pipewire-pulse` / `parec`) is running. Details: "
+        + "; ".join(errors)
     )
 
 

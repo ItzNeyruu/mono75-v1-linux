@@ -11,7 +11,6 @@ cleanly restore the previous state afterward:
 
 from __future__ import annotations
 
-import ctypes
 import json
 import math
 import os
@@ -19,7 +18,6 @@ import re
 import select
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -61,7 +59,7 @@ AppRuleCallback = Callable[[dict[str, Any] | None, str], None]
 
 
 # ---------------------------------------------------------------------------
-# System Volume Reader (Linux PipeWire wpctl / pactl; Windows pycaw)
+# System Volume Reader (Linux PipeWire wpctl / PulseAudio pactl)
 # ---------------------------------------------------------------------------
 
 _WPCTL_VOL_RE = re.compile(r"Volume:\s*([0-9]+(?:\.[0-9]+)?)")
@@ -70,69 +68,51 @@ _PACTL_VOL_RE = re.compile(r"(\d+)%")
 
 def read_system_volume() -> tuple[int | None, bool, str]:
     """Return (volume_percent [0..100], muted, backend_label)."""
-    if sys.platform.startswith("linux"):
-        wpctl = shutil.which("wpctl")
-        if wpctl:
-            try:
-                out = subprocess.check_output(
-                    [wpctl, "get-volume", "@DEFAULT_AUDIO_SINK@"],
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    timeout=0.5,
-                ).strip()
-                m = _WPCTL_VOL_RE.search(out)
-                if m:
-                    pct = int(round(max(0.0, min(1.0, float(m.group(1)))) * 100.0))
-                    muted = "[MUTED]" in out.upper()
-                    return pct, muted, "PipeWire (wpctl)"
-            except Exception:
-                pass
-
-        pactl = shutil.which("pactl")
-        if pactl:
-            try:
-                vol_out = subprocess.check_output(
-                    [pactl, "get-sink-volume", "@DEFAULT_SINK@"],
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    timeout=0.5,
-                )
-                mute_out = subprocess.check_output(
-                    [pactl, "get-sink-mute", "@DEFAULT_SINK@"],
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    timeout=0.5,
-                )
-                m = _PACTL_VOL_RE.search(vol_out)
-                if m:
-                    pct = max(0, min(100, int(m.group(1))))
-                    muted = "yes" in mute_out.lower()
-                    return pct, muted, "PulseAudio (pactl)"
-            except Exception:
-                pass
-
-        return None, False, "No PipeWire/PulseAudio volume tool (wpctl/pactl)"
-
-    if sys.platform.startswith("win"):
+    wpctl = shutil.which("wpctl")
+    if wpctl:
         try:
-            from ctypes import POINTER, cast
-            from comtypes import CLSCTX_ALL  # type: ignore
-            from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume  # type: ignore
-
-            devices = AudioUtilities.GetSpeakers()
-            interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            volume = cast(interface, POINTER(IAudioEndpointVolume))
-            pct = int(round(max(0.0, min(1.0, float(volume.GetMasterVolumeLevelScalar()))) * 100.0))
-            muted = bool(volume.GetMute())
-            return pct, muted, "Windows (pycaw)"
+            out = subprocess.check_output(
+                [wpctl, "get-volume", "@DEFAULT_AUDIO_SINK@"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=0.5,
+            ).strip()
+            m = _WPCTL_VOL_RE.search(out)
+            if m:
+                pct = int(round(max(0.0, min(1.0, float(m.group(1)))) * 100.0))
+                muted = "[MUTED]" in out.upper()
+                return pct, muted, "PipeWire (wpctl)"
         except Exception:
-            return None, False, "Install `pycaw` (`pip install pycaw`) on Windows"
+            pass
 
-    return None, False, "Volume monitor unsupported on this OS"
+    pactl = shutil.which("pactl")
+    if pactl:
+        try:
+            vol_out = subprocess.check_output(
+                [pactl, "get-sink-volume", "@DEFAULT_SINK@"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=0.5,
+            )
+            mute_out = subprocess.check_output(
+                [pactl, "get-sink-mute", "@DEFAULT_SINK@"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=0.5,
+            )
+            m = _PACTL_VOL_RE.search(vol_out)
+            if m:
+                pct = max(0, min(100, int(m.group(1))))
+                muted = "yes" in mute_out.lower()
+                return pct, muted, "PulseAudio (pactl)"
+        except Exception:
+            pass
+
+    return None, False, "No PipeWire/PulseAudio volume tool (wpctl/pactl)"
 
 
 # ---------------------------------------------------------------------------
-# OS Idle Time Reader (Linux Wayland/KDE/GNOME/X11; Windows GetLastInputInfo)
+# OS Idle Time Reader (Linux Wayland/KDE/GNOME/X11)
 # ---------------------------------------------------------------------------
 
 _UINT_RE = re.compile(r"(\d+)")
@@ -140,95 +120,77 @@ _UINT_RE = re.compile(r"(\d+)")
 
 def read_os_idle_seconds() -> tuple[float | None, str]:
     """Return (idle_seconds, backend_label)."""
-    if sys.platform.startswith("linux"):
-        # 1. KDE Plasma / Freedesktop ScreenSaver D-Bus (works natively on Wayland!)
-        qdbus6 = shutil.which("qdbus6") or shutil.which("qdbus")
-        if qdbus6:
+    # 1. KDE Plasma / Freedesktop ScreenSaver D-Bus (works natively on Wayland)
+    qdbus6 = shutil.which("qdbus6") or shutil.which("qdbus")
+    if qdbus6:
+        try:
+            out = subprocess.check_output(
+                [
+                    qdbus6,
+                    "org.freedesktop.ScreenSaver",
+                    "/ScreenSaver",
+                    "org.freedesktop.ScreenSaver.GetSessionIdleTime",
+                ],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=0.6,
+            ).strip()
+            if out.isdigit():
+                return int(out) / 1000.0, "Wayland ScreenSaver D-Bus"
+        except Exception:
+            pass
+
+    gdbus = shutil.which("gdbus")
+    if gdbus:
+        for dest, obj, method, label in (
+            (
+                "org.freedesktop.ScreenSaver",
+                "/ScreenSaver",
+                "org.freedesktop.ScreenSaver.GetSessionIdleTime",
+                "ScreenSaver D-Bus",
+            ),
+            (
+                "org.gnome.Mutter.IdleMonitor",
+                "/org/gnome/Mutter/IdleMonitor/Core",
+                "org.gnome.Mutter.IdleMonitor.GetIdletime",
+                "GNOME Mutter IdleMonitor",
+            ),
+        ):
             try:
                 out = subprocess.check_output(
                     [
-                        qdbus6,
-                        "org.freedesktop.ScreenSaver",
-                        "/ScreenSaver",
-                        "org.freedesktop.ScreenSaver.GetSessionIdleTime",
+                        gdbus,
+                        "call",
+                        "--session",
+                        "--dest",
+                        dest,
+                        "--object-path",
+                        obj,
+                        "--method",
+                        method,
                     ],
                     stderr=subprocess.DEVNULL,
                     text=True,
                     timeout=0.6,
-                ).strip()
-                if out.isdigit():
-                    return int(out) / 1000.0, "Wayland ScreenSaver D-Bus"
+                )
+                m = _UINT_RE.search(out)
+                if m:
+                    return int(m.group(1)) / 1000.0, label
             except Exception:
                 pass
 
-        gdbus = shutil.which("gdbus")
-        if gdbus:
-            for dest, obj, method, label in (
-                (
-                    "org.freedesktop.ScreenSaver",
-                    "/ScreenSaver",
-                    "org.freedesktop.ScreenSaver.GetSessionIdleTime",
-                    "ScreenSaver D-Bus",
-                ),
-                (
-                    "org.gnome.Mutter.IdleMonitor",
-                    "/org/gnome/Mutter/IdleMonitor/Core",
-                    "org.gnome.Mutter.IdleMonitor.GetIdletime",
-                    "GNOME Mutter IdleMonitor",
-                ),
-            ):
-                try:
-                    out = subprocess.check_output(
-                        [
-                            gdbus,
-                            "call",
-                            "--session",
-                            "--dest",
-                            dest,
-                            "--object-path",
-                            obj,
-                            "--method",
-                            method,
-                        ],
-                        stderr=subprocess.DEVNULL,
-                        text=True,
-                        timeout=0.6,
-                    )
-                    m = _UINT_RE.search(out)
-                    if m:
-                        return int(m.group(1)) / 1000.0, label
-                except Exception:
-                    pass
-
-        xprintidle = shutil.which("xprintidle")
-        if xprintidle:
-            try:
-                out = subprocess.check_output(
-                    [xprintidle], stderr=subprocess.DEVNULL, text=True, timeout=0.5
-                ).strip()
-                if out.isdigit():
-                    return int(out) / 1000.0, "X11 (xprintidle)"
-            except Exception:
-                pass
-
-        return None, "No OS idle provider (D-Bus ScreenSaver / xprintidle)"
-
-    if sys.platform.startswith("win"):
+    xprintidle = shutil.which("xprintidle")
+    if xprintidle:
         try:
-            class LASTINPUTINFO(ctypes.Structure):
-                _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
-
-            lii = LASTINPUTINFO()
-            lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
-            if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
-                tick = ctypes.windll.kernel32.GetTickCount()
-                elapsed_ms = (tick - lii.dwTime) & 0xFFFFFFFF
-                return elapsed_ms / 1000.0, "Win32 GetLastInputInfo"
+            out = subprocess.check_output(
+                [xprintidle], stderr=subprocess.DEVNULL, text=True, timeout=0.5
+            ).strip()
+            if out.isdigit():
+                return int(out) / 1000.0, "X11 (xprintidle)"
         except Exception:
             pass
-        return None, "Win32 idle query failed"
 
-    return None, "Idle detection unsupported on this OS"
+    return None, "No OS idle provider (D-Bus ScreenSaver / xprintidle)"
 
 
 # ---------------------------------------------------------------------------
@@ -526,11 +488,6 @@ class NotificationFlasher:
                 self._on_restore()
 
     def _listen_loop(self) -> None:
-        if not sys.platform.startswith("linux"):
-            if self._on_status is not None:
-                self._on_status(self.OWNER, "Use Test Flash (D-Bus listener is Linux-only)")
-            return
-
         dbus_monitor = shutil.which("dbus-monitor")
         if not dbus_monitor:
             if self._on_status is not None:
@@ -814,7 +771,7 @@ class AutoDimWatcher:
         was_preempted = False
         use_os_idle = False
 
-        is_wayland = sys.platform.startswith("linux") and (
+        is_wayland = (
             os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
             or bool(os.environ.get("WAYLAND_DISPLAY"))
         )
@@ -827,14 +784,14 @@ class AutoDimWatcher:
             os_idle, _os_backend = read_os_idle_seconds()
             if os_idle is not None:
                 use_os_idle = True
-            elif sys.platform.startswith("linux"):
+            else:
                 self._hid_activity.start()
 
         try:
             while not self._stop_event.is_set():
                 if use_os_idle:
                     idle_sec, backend = read_os_idle_seconds()
-                    if idle_sec is None and sys.platform.startswith("linux"):
+                    if idle_sec is None:
                         use_os_idle = False
                         self._hid_activity.start()
                         continue
@@ -842,7 +799,7 @@ class AutoDimWatcher:
                     idle_sec = self._hid_activity.idle_seconds()
                     backend = self._hid_activity.backend
                 else:
-                    if sys.platform.startswith("linux") and self._hid_activity.start():
+                    if self._hid_activity.start():
                         idle_sec = self._hid_activity.idle_seconds()
                         backend = self._hid_activity.backend
                     else:
@@ -977,87 +934,42 @@ _BRIGHTNESSCTL_PCT_RE = re.compile(r"(\d+)%")
 
 def read_screen_brightness() -> tuple[int | None, str]:
     """Return (brightness_percent [0..100], backend_label)."""
-    if sys.platform.startswith("linux"):
-        bl_root = Path("/sys/class/backlight")
-        if bl_root.is_dir():
+    bl_root = Path("/sys/class/backlight")
+    if bl_root.is_dir():
+        try:
+            entries = sorted(bl_root.iterdir())
+        except OSError:
+            entries = []
+        for entry in entries:
             try:
-                entries = sorted(bl_root.iterdir())
-            except OSError:
-                entries = []
-            for entry in entries:
-                try:
-                    max_val = int((entry / "max_brightness").read_text(encoding="utf-8").strip())
-                    if max_val <= 0:
-                        continue
-                    cur_path = entry / "actual_brightness"
-                    if not cur_path.is_file():
-                        cur_path = entry / "brightness"
-                    cur_val = int(cur_path.read_text(encoding="utf-8").strip())
-                    pct = int(round(max(0.0, min(1.0, cur_val / max_val)) * 100.0))
-                    return pct, f"sysfs ({entry.name})"
-                except (OSError, ValueError):
+                max_val = int((entry / "max_brightness").read_text(encoding="utf-8").strip())
+                if max_val <= 0:
                     continue
+                cur_path = entry / "actual_brightness"
+                if not cur_path.is_file():
+                    cur_path = entry / "brightness"
+                cur_val = int(cur_path.read_text(encoding="utf-8").strip())
+                pct = int(round(max(0.0, min(1.0, cur_val / max_val)) * 100.0))
+                return pct, f"sysfs ({entry.name})"
+            except (OSError, ValueError):
+                continue
 
-        bctl = shutil.which("brightnessctl")
-        if bctl:
-            try:
-                out = subprocess.check_output(
-                    [bctl, "-m"],
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    timeout=0.5,
-                ).strip()
-                m = _BRIGHTNESSCTL_PCT_RE.search(out)
-                if m:
-                    return max(0, min(100, int(m.group(1)))), "brightnessctl"
-            except Exception:
-                pass
-
-        return None, "No display backlight (/sys/class/backlight or brightnessctl)"
-
-    if sys.platform.startswith("win"):
-        try:
-            import screen_brightness_control as sbc  # type: ignore
-
-            vals = sbc.get_brightness()
-            val = vals[0] if isinstance(vals, list) and vals else vals
-            if isinstance(val, (int, float)):
-                return max(0, min(100, int(round(val)))), "Windows (sbc)"
-        except Exception:
-            pass
-
-        try:
-            import wmi  # type: ignore
-
-            c = wmi.WMI(namespace="wmi")
-            monitors = c.WmiMonitorBrightness()
-            if monitors:
-                val = int(monitors[0].CurrentBrightness)
-                return max(0, min(100, val)), "Windows (WMI)"
-        except Exception:
-            pass
-
+    bctl = shutil.which("brightnessctl")
+    if bctl:
         try:
             out = subprocess.check_output(
-                [
-                    "powershell",
-                    "-NoProfile",
-                    "-Command",
-                    "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness",
-                ],
+                [bctl, "-m"],
                 stderr=subprocess.DEVNULL,
                 text=True,
-                timeout=1.2,
+                timeout=0.5,
             ).strip()
-            first = out.splitlines()[0].strip() if out else ""
-            if first.isdigit():
-                return max(0, min(100, int(first))), "Windows (PowerShell WMI)"
+            m = _BRIGHTNESSCTL_PCT_RE.search(out)
+            if m:
+                return max(0, min(100, int(m.group(1)))), "brightnessctl"
         except Exception:
             pass
 
-        return None, "Install `screen-brightness-control` or `wmi` on Windows"
-
-    return None, "Brightness OSD unsupported on this OS"
+    return None, "No display backlight (/sys/class/backlight or brightnessctl)"
 
 
 class BrightnessOsdWatcher:
@@ -1250,7 +1162,7 @@ def read_battery_state() -> tuple[float | None, bool | None, str]:
     pct = max(0.0, min(100.0, float(batt.percent)))
     plugged: bool | None = batt.power_plugged
 
-    if plugged is None and sys.platform.startswith("linux"):
+    if plugged is None:
         ps_root = Path("/sys/class/power_supply")
         if ps_root.is_dir():
             try:
@@ -1465,53 +1377,35 @@ class BatteryAlertWatcher:
 
 def read_mic_mute() -> tuple[bool | None, str]:
     """Return (is_muted, backend_label)."""
-    if sys.platform.startswith("linux"):
-        wpctl = shutil.which("wpctl")
-        if wpctl:
-            try:
-                out = subprocess.check_output(
-                    [wpctl, "get-volume", "@DEFAULT_AUDIO_SOURCE@"],
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    timeout=0.5,
-                ).strip()
-                if "Volume:" in out:
-                    return "[MUTED]" in out.upper(), "PipeWire (wpctl)"
-            except Exception:
-                pass
-
-        pactl = shutil.which("pactl")
-        if pactl:
-            try:
-                out = subprocess.check_output(
-                    [pactl, "get-source-mute", "@DEFAULT_SOURCE@"],
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    timeout=0.5,
-                ).strip()
-                if "mute" in out.lower():
-                    return "yes" in out.lower(), "PulseAudio (pactl)"
-            except Exception:
-                pass
-
-        return None, "No PipeWire/PulseAudio mic source (wpctl/pactl)"
-
-    if sys.platform.startswith("win"):
+    wpctl = shutil.which("wpctl")
+    if wpctl:
         try:
-            from ctypes import POINTER, cast
-            from comtypes import CLSCTX_ALL  # type: ignore
-            from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume  # type: ignore
-
-            mic = AudioUtilities.GetMicrophone()
-            if mic is not None:
-                interface = mic.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-                volume = cast(interface, POINTER(IAudioEndpointVolume))
-                return bool(volume.GetMute()), "Windows (pycaw)"
+            out = subprocess.check_output(
+                [wpctl, "get-volume", "@DEFAULT_AUDIO_SOURCE@"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=0.5,
+            ).strip()
+            if "Volume:" in out:
+                return "[MUTED]" in out.upper(), "PipeWire (wpctl)"
         except Exception:
             pass
-        return None, "Install `pycaw` on Windows for mic mute detection"
 
-    return None, "Mic mute detection unsupported on this OS"
+    pactl = shutil.which("pactl")
+    if pactl:
+        try:
+            out = subprocess.check_output(
+                [pactl, "get-source-mute", "@DEFAULT_SOURCE@"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=0.5,
+            ).strip()
+            if "mute" in out.lower():
+                return "yes" in out.lower(), "PulseAudio (pactl)"
+        except Exception:
+            pass
+
+    return None, "No PipeWire/PulseAudio mic source (wpctl/pactl)"
 
 
 class MicMuteWatcher:
@@ -1629,151 +1523,122 @@ _XPROP_STR_RE = re.compile(r'"([^"]+)"')
 
 
 def read_active_window() -> tuple[str | None, str]:
-    """Return (window_class_and_title, backend_label) for the currently focused app."""
-    if sys.platform.startswith("linux"):
-        # 1. KDE Plasma Wayland native via kdotool
-        kdotool = shutil.which("kdotool")
-        if kdotool:
-            try:
-                wid = subprocess.check_output(
-                    [kdotool, "getactivewindow"],
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    timeout=0.5,
-                ).strip()
-                if wid:
-                    parts: list[str] = []
-                    for sub in ("getwindowclassname", "getwindowname"):
-                        try:
-                            val = subprocess.check_output(
-                                [kdotool, sub, wid],
-                                stderr=subprocess.DEVNULL,
-                                text=True,
-                                timeout=0.4,
-                            ).strip()
-                            if val:
-                                parts.append(val)
-                        except Exception:
-                            pass
-                    if parts:
-                        return " — ".join(parts), "KDE Wayland (kdotool)"
-            except Exception:
-                pass
+    """Return (window_class_and_title, backend_label) for the currently focused Linux app."""
+    # 1. KDE Plasma Wayland native via kdotool
+    kdotool = shutil.which("kdotool")
+    if kdotool:
+        try:
+            wid = subprocess.check_output(
+                [kdotool, "getactivewindow"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=0.5,
+            ).strip()
+            if wid:
+                parts: list[str] = []
+                for sub in ("getwindowclassname", "getwindowname"):
+                    try:
+                        val = subprocess.check_output(
+                            [kdotool, sub, wid],
+                            stderr=subprocess.DEVNULL,
+                            text=True,
+                            timeout=0.4,
+                        ).strip()
+                        if val:
+                            parts.append(val)
+                    except Exception:
+                        pass
+                if parts:
+                    return " — ".join(parts), "KDE Wayland (kdotool)"
+        except Exception:
+            pass
 
-        # 2. Hyprland Wayland
-        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
-            hyprctl = shutil.which("hyprctl")
-            if hyprctl:
-                try:
-                    out = subprocess.check_output(
-                        [hyprctl, "activewindow", "-j"],
-                        stderr=subprocess.DEVNULL,
-                        text=True,
-                        timeout=0.4,
-                    )
-                    data = json.loads(out)
-                    cls = str(data.get("class") or data.get("initialClass") or "").strip()
-                    title = str(data.get("title") or "").strip()
-                    comb = " — ".join(p for p in (cls, title) if p)
-                    if comb:
-                        return comb, "Hyprland (hyprctl)"
-                except Exception:
-                    pass
-
-        # 3. X11 / XWayland via xdotool
-        xdotool = shutil.which("xdotool")
-        if xdotool and os.environ.get("DISPLAY"):
+    # 2. Hyprland Wayland
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        hyprctl = shutil.which("hyprctl")
+        if hyprctl:
             try:
-                wid = subprocess.check_output(
-                    [xdotool, "getactivewindow"],
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    timeout=0.4,
-                ).strip()
-                if wid:
-                    parts = []
-                    for sub in ("getwindowclassname", "getwindowname"):
-                        try:
-                            val = subprocess.check_output(
-                                [xdotool, sub, wid],
-                                stderr=subprocess.DEVNULL,
-                                text=True,
-                                timeout=0.4,
-                            ).strip()
-                            if val:
-                                parts.append(val)
-                        except Exception:
-                            pass
-                    if parts:
-                        return " — ".join(parts), "X11 (xdotool)"
-            except Exception:
-                pass
-
-        # 4. X11 / XWayland via xprop
-        xprop = shutil.which("xprop")
-        if xprop and os.environ.get("DISPLAY"):
-            try:
-                root_out = subprocess.check_output(
-                    [xprop, "-root", "_NET_ACTIVE_WINDOW"],
+                out = subprocess.check_output(
+                    [hyprctl, "activewindow", "-j"],
                     stderr=subprocess.DEVNULL,
                     text=True,
                     timeout=0.4,
                 )
-                m = _XPROP_ACTIVE_RE.search(root_out)
-                if m and m.group(1).lower() != "0x0":
-                    wid = m.group(1)
-                    info = subprocess.check_output(
-                        [xprop, "-id", wid, "WM_CLASS", "_NET_WM_NAME", "WM_NAME"],
-                        stderr=subprocess.DEVNULL,
-                        text=True,
-                        timeout=0.4,
-                    )
-                    vals = [v.strip() for v in _XPROP_STR_RE.findall(info) if v.strip()]
-                    if vals:
-                        # Deduplicate preserving order
-                        seen: list[str] = []
-                        for v in vals:
-                            if v.lower() not in {s.lower() for s in seen}:
-                                seen.append(v)
-                        return " — ".join(seen[:3]), "X11 (xprop)"
+                data = json.loads(out)
+                cls = str(data.get("class") or data.get("initialClass") or "").strip()
+                title = str(data.get("title") or "").strip()
+                comb = " — ".join(p for p in (cls, title) if p)
+                if comb:
+                    return comb, "Hyprland (hyprctl)"
             except Exception:
                 pass
 
-        is_wayland = (
-            os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
-            or bool(os.environ.get("WAYLAND_DISPLAY"))
-        )
-        if is_wayland:
-            return None, "Wayland: install `kdotool` (KDE) for native window detection"
-        return None, "Install `xdotool` or `xprop` for active window detection"
-
-    if sys.platform.startswith("win"):
+    # 3. X11 / XWayland via xdotool
+    xdotool = shutil.which("xdotool")
+    if xdotool and os.environ.get("DISPLAY"):
         try:
-            user32 = ctypes.windll.user32
-            hwnd = user32.GetForegroundWindow()
-            if hwnd:
-                pid = ctypes.c_ulong(0)
-                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                proc_name = ""
-                if pid.value and psutil is not None:
+            wid = subprocess.check_output(
+                [xdotool, "getactivewindow"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=0.4,
+            ).strip()
+            if wid:
+                parts = []
+                for sub in ("getwindowclassname", "getwindowname"):
                     try:
-                        proc_name = psutil.Process(pid.value).name()
+                        val = subprocess.check_output(
+                            [xdotool, sub, wid],
+                            stderr=subprocess.DEVNULL,
+                            text=True,
+                            timeout=0.4,
+                        ).strip()
+                        if val:
+                            parts.append(val)
                     except Exception:
                         pass
-                length = user32.GetWindowTextLengthW(hwnd)
-                title = ""
-                if length > 0:
-                    buf = ctypes.create_unicode_buffer(length + 1)
-                    user32.GetWindowTextW(hwnd, buf, length + 1)
-                    title = buf.value.strip()
-                comb = " — ".join(p for p in (proc_name, title) if p)
-                if comb:
-                    return comb, "Windows (Win32)"
+                if parts:
+                    return " — ".join(parts), "X11 (xdotool)"
         except Exception:
             pass
-        return None, "Windows active window detection unavailable"
 
-    return None, "App-Aware unsupported on this OS"
+    # 4. X11 / XWayland via xprop
+    xprop = shutil.which("xprop")
+    if xprop and os.environ.get("DISPLAY"):
+        try:
+            root_out = subprocess.check_output(
+                [xprop, "-root", "_NET_ACTIVE_WINDOW"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=0.4,
+            )
+            m = _XPROP_ACTIVE_RE.search(root_out)
+            if m and m.group(1).lower() != "0x0":
+                wid = m.group(1)
+                info = subprocess.check_output(
+                    [xprop, "-id", wid, "WM_CLASS", "_NET_WM_NAME", "WM_NAME"],
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    timeout=0.4,
+                )
+                vals = [v.strip() for v in _XPROP_STR_RE.findall(info) if v.strip()]
+                if vals:
+                    # Deduplicate preserving order
+                    seen: list[str] = []
+                    for v in vals:
+                        if v.lower() not in {s.lower() for s in seen}:
+                            seen.append(v)
+                    return " — ".join(seen[:3]), "X11 (xprop)"
+        except Exception:
+            pass
+
+    is_wayland = (
+        os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
+        or bool(os.environ.get("WAYLAND_DISPLAY"))
+    )
+    if is_wayland:
+        return None, "Wayland: install `kdotool` (KDE) for native window detection"
+    return None, "Install `xdotool` or `xprop` for active window detection"
 
 
 # ---------------------------------------------------------------------------
@@ -1845,9 +1710,6 @@ class _KWinActiveWindowBridge:
         return self._error
 
     def start(self, timeout: float = 2.0) -> bool:
-        if not sys.platform.startswith("linux"):
-            self._error = "Linux-only"
-            return False
         if self._qthread is not None:
             return self._started_ok
 
@@ -2152,15 +2014,14 @@ class AppAwareWatcher:
         last_status = ""
         use_kwin = False
 
-        # Prefer native KDE KWin D-Bus scripting bridge on Linux (works on Plasma Wayland without kdotool)
-        if sys.platform.startswith("linux"):
-            bridge = _KWinActiveWindowBridge(self._on_kwin_window)
-            if bridge.start():
-                self._kwin_bridge = bridge
-                use_kwin = True
-                last_status = "KDE Wayland (KWin D-Bus) · Listening"
-                if self._on_status is not None:
-                    self._on_status(self.OWNER, last_status)
+        # Prefer native KDE KWin D-Bus scripting bridge (works on Plasma Wayland without kdotool)
+        bridge = _KWinActiveWindowBridge(self._on_kwin_window)
+        if bridge.start():
+            self._kwin_bridge = bridge
+            use_kwin = True
+            last_status = "KDE Wayland (KWin D-Bus) · Listening"
+            if self._on_status is not None:
+                self._on_status(self.OWNER, last_status)
 
         try:
             while not self._stop_event.is_set():
