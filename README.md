@@ -72,6 +72,21 @@ cd mono75-v1-linux
 ./install.sh
 ```
 
+**Universal AppImage (`.AppImage`):**
+
+```bash
+chmod +x Mono75-v1-Linux-x86_64.AppImage
+./Mono75-v1-Linux-x86_64.AppImage
+```
+
+> **Note for AppImage users:** Because AppImages do not run root post-install scripts, install [`99-vortex-mono75.rules`](99-vortex-mono75.rules) once so your user can access the keyboard without `sudo`:
+>
+> ```bash
+> sudo cp 99-vortex-mono75.rules /etc/udev/rules.d/
+> sudo udevadm control --reload-rules
+> sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=usb --subsystem-match=input
+> ```
+
 After installation, launch **VortexSeries Mono 75 v1** from your application menu or run `mono75-control` (`mono75-control --minimized` to start in the system tray).
 
 ## Installation (From Source)

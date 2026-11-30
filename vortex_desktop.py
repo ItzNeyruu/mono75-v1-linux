@@ -51,8 +51,11 @@ def get_svg_icon_path() -> Path:
 
 
 def build_exec_command(minimized: bool = False) -> list[str]:
-    """Return the exact command list to launch the GUI (supports frozen or script execution)."""
-    if getattr(sys, "frozen", False):
+    """Return the exact command list to launch the GUI (supports AppImage, frozen, or script)."""
+    appimage_path = os.environ.get("APPIMAGE")
+    if appimage_path and Path(appimage_path).is_file():
+        cmd = [str(Path(appimage_path).resolve())]
+    elif getattr(sys, "frozen", False):
         sys_bin = Path("/usr/bin/mono75-control")
         exe_real = Path(sys.executable).resolve()
         if sys_bin.exists() and sys_bin.resolve() == exe_real:
