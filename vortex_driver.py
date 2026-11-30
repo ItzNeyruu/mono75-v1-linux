@@ -45,8 +45,13 @@ MUSIC_SUBMODES: dict[int, str] = {
     MUSIC_SUBMODE_2: "Music mode 2",
 }
 MUSIC_MIN_LEVEL = 0x00
-MUSIC_MAX_LEVEL = 0x7E  # 126 (0..126 even-stepped hardware amplitude range)
-MUSIC_STREAM_INTERVAL_SEC = 0.033  # ~30 FPS (33ms cadence matching official Vortex software)
+MUSIC_MODE2_ACTIVE_MIN = 0x18  # 24 (hardware-calibrated Row 1 threshold; 0x00..0x10 is deadzone)
+MUSIC_MAX_LEVEL = 0x60  # 96 (hardware-calibrated multi-row ceiling)
+MUSIC_REPORT_MAX_BYTE = 0xFF  # Raw byte[6] wire ceiling (allows easy ceiling tuning)
+MUSIC_STREAM_INTERVAL_SEC = 0.033  # ~30 FPS for System Monitor & Overlays
+MUSIC_AUDIO_DEFAULT_INTERVAL_MS = 66  # 66ms (~15 Hz) matching official Vortex Music Mode cadence
+MUSIC_AUDIO_MIN_INTERVAL_MS = 25
+MUSIC_AUDIO_MAX_INTERVAL_MS = 150
 
 # Virtual mode IDs in UI state (distinct from 0x00..0x13 hardware IDs)
 MUSIC_MODE_ID = 0x100
@@ -339,18 +344,16 @@ def build_music_report(level: int, submode: int = MUSIC_SUBMODE_1) -> bytes:
     """Build the 64-byte HID Feature Report payload for Music Rhythm streaming.
 
     Byte[5] selects Music Mode 1 (0x01, uniform pulse) or Music Mode 2 (0x02, equalizer).
-    Byte[6] is quantized to an even integer in [0x00, 0x7E] matching the firmware's
-    strictly-even stream values.
+    Byte[6] carries the clamped level in [0x00, 0xFF].
     """
     if submode not in MUSIC_SUBMODES:
         raise ValueError(f"Music submode must be 1 or 2, got {submode}")
-    clamped = max(MUSIC_MIN_LEVEL, min(MUSIC_MAX_LEVEL, int(level)))
-    even_level = clamped & ~1
+    clamped = max(MUSIC_MIN_LEVEL, min(MUSIC_REPORT_MAX_BYTE, int(level)))
 
     buf = bytearray(REPORT_LENGTH)
     buf[0:5] = bytes(MUSIC_MAGIC)
     buf[5] = submode
-    buf[6] = even_level
+    buf[6] = clamped
     return bytes(buf)
 
 
@@ -1666,8 +1669,8 @@ def load_config() -> dict[str, Any]:
         "speed": 2,
         "power_on": True,
         "music_submode": MUSIC_SUBMODE_1,
-        "music_amplitude": 55,
-        "music_frequency_rate": 65,
+        "music_amplitude": 100,
+        "music_frequency_rate": MUSIC_AUDIO_DEFAULT_INTERVAL_MS,
         "sysmon_metric": "cpu",
         "sysmon_temp_limit": 80,
         "sysmon_wpm_target": 100,
@@ -1706,10 +1709,14 @@ def load_config() -> dict[str, Any]:
                 submode if submode in MUSIC_SUBMODES else MUSIC_SUBMODE_1
             )
             defaults["music_amplitude"] = max(
-                10, min(100, int(raw.get("music_amplitude", 55)))
+                0, min(100, int(raw.get("music_amplitude", 100)))
             )
             defaults["music_frequency_rate"] = max(
-                10, min(100, int(raw.get("music_frequency_rate", 65)))
+                MUSIC_AUDIO_MIN_INTERVAL_MS,
+                min(
+                    MUSIC_AUDIO_MAX_INTERVAL_MS,
+                    int(raw.get("music_frequency_rate", MUSIC_AUDIO_DEFAULT_INTERVAL_MS)),
+                ),
             )
             metric = str(raw.get("sysmon_metric", "cpu")).lower()
             defaults["sysmon_metric"] = (

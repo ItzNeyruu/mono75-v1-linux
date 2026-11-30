@@ -68,9 +68,10 @@ except ImportError:
     )
     raise SystemExit(1)
 
-from vortex_audio import MusicRhythmWorker
+from vortex_audio import MAX_HID_VAL, MusicRhythmWorker
 from vortex_desktop import (
     APP_DESKTOP_ID,
+    APP_VERSION,
     SingleInstanceGuard,
     get_svg_icon_path,
     install_linux_desktop_launcher,
@@ -86,6 +87,8 @@ from vortex_driver import (
     MIN_BRIGHTNESS,
     MIN_SPEED,
     MODE_ORDER,
+    MUSIC_AUDIO_MAX_INTERVAL_MS,
+    MUSIC_AUDIO_MIN_INTERVAL_MS,
     MUSIC_MAX_LEVEL,
     MUSIC_MODE_ID,
     MUSIC_SUBMODE_1,
@@ -639,10 +642,10 @@ AMPLITUDE_PRESETS: tuple[tuple[str, int], ...] = (
 )
 
 FREQ_RATE_PRESETS: tuple[tuple[str, int], ...] = (
-    ("Smooth", 25),
-    ("Balanced", 55),
-    ("Snappy", 80),
-    ("Instant", 100),
+    ("33ms", 33),
+    ("50ms", 50),
+    ("66ms", 66),
+    ("100ms", 100),
 )
 
 TEMP_LIMIT_PRESETS: tuple[tuple[str, int], ...] = (
@@ -1934,7 +1937,7 @@ class VortexBacklightWindow(QMainWindow):
         a_block.addLayout(a_head)
 
         self.amplitude_slider = QSlider(Qt.Orientation.Horizontal)
-        self.amplitude_slider.setRange(10, 100)
+        self.amplitude_slider.setRange(0, 100)
         self.amplitude_slider.setSingleStep(5)
         self.amplitude_slider.setPageStep(10)
         self.amplitude_slider.valueChanged.connect(self._on_amplitude_changed)
@@ -1959,16 +1962,16 @@ class VortexBacklightWindow(QMainWindow):
         divider.setStyleSheet("background-color: #2a2a2a;")
         card_layout.addWidget(divider)
 
-        # --- Frequency Rate (Responsiveness / Smoothing) ---
+        # --- Frequency Rate (HID Update Interval in ms) ---
         f_block = QVBoxLayout()
         f_block.setSpacing(8)
 
         f_head = QHBoxLayout()
         f_lbl = QLabel("Frequency Rate")
         f_lbl.setObjectName("ControlLabel")
-        f_hint = QLabel("Responsiveness / Smoothing")
+        f_hint = QLabel("HID Update Interval (ms)")
         f_hint.setObjectName("ControlHint")
-        self.freq_rate_badge = QLabel("65%")
+        self.freq_rate_badge = QLabel("66 ms")
         self.freq_rate_badge.setObjectName("ValueBadge")
         f_head.addWidget(f_lbl)
         f_head.addSpacing(8)
@@ -1978,8 +1981,8 @@ class VortexBacklightWindow(QMainWindow):
         f_block.addLayout(f_head)
 
         self.freq_rate_slider = QSlider(Qt.Orientation.Horizontal)
-        self.freq_rate_slider.setRange(10, 100)
-        self.freq_rate_slider.setSingleStep(5)
+        self.freq_rate_slider.setRange(MUSIC_AUDIO_MIN_INTERVAL_MS, MUSIC_AUDIO_MAX_INTERVAL_MS)
+        self.freq_rate_slider.setSingleStep(1)
         self.freq_rate_slider.setPageStep(10)
         self.freq_rate_slider.valueChanged.connect(self._on_freq_rate_changed)
         f_block.addWidget(self.freq_rate_slider)
@@ -2785,7 +2788,9 @@ class VortexBacklightWindow(QMainWindow):
         about_col.setSpacing(2)
         about_title = QLabel("About")
         about_title.setObjectName("ControlLabel")
-        about_sub = QLabel("VortexSeries Mono 75 v1 Control Center · MIT License")
+        about_sub = QLabel(
+            f"VortexSeries Mono 75 v1 Control Center · v{APP_VERSION} · MIT License"
+        )
         about_sub.setObjectName("ControlHint")
         about_col.addWidget(about_title)
         about_col.addWidget(about_sub)
@@ -3211,7 +3216,7 @@ class VortexBacklightWindow(QMainWindow):
                 btn.setChecked(val == self.music_amplitude)
 
             self.freq_rate_slider.setValue(self.music_frequency_rate)
-            self.freq_rate_badge.setText(f"{self.music_frequency_rate}%")
+            self.freq_rate_badge.setText(f"{self.music_frequency_rate} ms")
             for val, btn in self.freq_rate_buttons.items():
                 btn.setChecked(val == self.music_frequency_rate)
 
@@ -3435,7 +3440,7 @@ class VortexBacklightWindow(QMainWindow):
         self._set_amplitude(value)
 
     def _set_amplitude(self, value: int) -> None:
-        self.music_amplitude = max(10, min(100, int(value)))
+        self.music_amplitude = max(0, min(100, int(value)))
         if self._music_worker is not None:
             self._music_worker.set_amplitude(self.music_amplitude)
         self._sync_ui_from_state()
@@ -3447,7 +3452,10 @@ class VortexBacklightWindow(QMainWindow):
         self._set_freq_rate(value)
 
     def _set_freq_rate(self, value: int) -> None:
-        self.music_frequency_rate = max(10, min(100, int(value)))
+        self.music_frequency_rate = max(
+            MUSIC_AUDIO_MIN_INTERVAL_MS,
+            min(MUSIC_AUDIO_MAX_INTERVAL_MS, int(value)),
+        )
         if self._music_worker is not None:
             self._music_worker.set_frequency_rate(self.music_frequency_rate)
         self._sync_ui_from_state()
@@ -3513,7 +3521,7 @@ class VortexBacklightWindow(QMainWindow):
             return
         self.kb_canvas.set_frame(level, bands, active=True)
         self.music_level_bar.set_level(level)
-        pct = int(round((level / max(1, MUSIC_MAX_LEVEL)) * 100))
+        pct = int(round((level / max(1, MAX_HID_VAL)) * 100))
         sub_name = MUSIC_SUBMODES[self.music_submode]
         self.music_meta_label.setText(f"{sub_name}  {pct:3d}%  ({hex_preview})")
         self._set_footer(f"Streaming {sub_name} via {backend_name}")
@@ -4644,6 +4652,7 @@ def main(argv: list[str] | None = None) -> int:
 
     app = QApplication([raw_argv[0], *qt_args])
     app.setApplicationName("VortexSeries Mono 75 v1")
+    app.setApplicationVersion(APP_VERSION)
     app.setDesktopFileName(APP_DESKTOP_ID)
     app.setWindowIcon(make_app_icon())
     app.setStyleSheet(DARK_STYLESHEET)

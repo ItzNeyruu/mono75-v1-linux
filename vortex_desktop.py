@@ -26,6 +26,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 APP_DESKTOP_ID = "vortex-mono75"
 APP_DISPLAY_NAME = "VortexSeries Mono 75 v1"
+APP_VERSION = "1.0.1"
 APP_COMMENT = "Control Center for VortexSeries Mono 75 v1 mechanical keyboard"
 SINGLE_INSTANCE_KEY = "vortex_mono75_control_center_ipc_v1"
 

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 1.0.0)"
+        description: "Release version (e.g. 1.0.1)"
         required: false
-        default: "1.0.0"
+        default: "1.0.1"
 
 permissions:
   contents: write
@@ -28,7 +28,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             RAW="${GITHUB_REF_NAME}"
           else
-            RAW="${{ inputs.version || '1.0.0' }}"
+            RAW="${{ inputs.version || '1.0.1' }}"
           fi
           CLEAN="${RAW#v}"
           echo "tag=v${CLEAN}" >> "${GITHUB_OUTPUT}"

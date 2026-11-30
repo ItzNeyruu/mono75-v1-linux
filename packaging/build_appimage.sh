@@ -8,6 +8,8 @@ APPDIR="${BUILD_DIR}/AppDir"
 TOOLS_DIR="${BUILD_DIR}/tools"
 OUT_DIR="${OUT_DIR:-${REPO_ROOT}/release-artifacts}"
 APP_NAME="mono75-control"
+RAW_VERSION="${1:-${VERSION:-1.0.1}}"
+VERSION="${RAW_VERSION#v}"
 OUTPUT_APPIMAGE="${OUT_DIR}/Mono75-v1-Linux-x86_64.AppImage"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 
@@ -16,8 +18,8 @@ RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/continu
 
 # Ensure the PyInstaller standalone bundle exists
 if [ ! -x "${DIST_DIR}/${APP_NAME}/${APP_NAME}" ]; then
-    echo "==> PyInstaller bundle not found at ${DIST_DIR}/${APP_NAME}; building it first..."
-    "${REPO_ROOT}/packaging/build.sh"
+    echo "==> PyInstaller bundle not found at ${DIST_DIR}/${APP_NAME}; building v${VERSION} first..."
+    "${REPO_ROOT}/packaging/build.sh" "${VERSION}"
 fi
 
 echo "==> Assembling AppDir at ${APPDIR}..."

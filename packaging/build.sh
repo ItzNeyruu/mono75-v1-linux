@@ -6,7 +6,7 @@ DIST_DIR="${REPO_ROOT}/dist"
 BUILD_DIR="${REPO_ROOT}/build"
 APP_NAME="mono75-control"
 PKG_NAME="mono75-v1-linux"
-RAW_VERSION="${1:-${VERSION:-1.0.0}}"
+RAW_VERSION="${1:-${VERSION:-1.0.1}}"
 VERSION="${RAW_VERSION#v}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 

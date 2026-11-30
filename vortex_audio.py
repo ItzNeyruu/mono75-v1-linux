@@ -25,9 +25,13 @@ import time
 from typing import Callable
 
 from vortex_driver import (
+    MUSIC_AUDIO_DEFAULT_INTERVAL_MS,
+    MUSIC_AUDIO_MAX_INTERVAL_MS,
+    MUSIC_AUDIO_MIN_INTERVAL_MS,
     MUSIC_MAX_LEVEL,
-    MUSIC_STREAM_INTERVAL_SEC,
+    MUSIC_MODE2_ACTIVE_MIN,
     MUSIC_SUBMODE_1,
+    MUSIC_SUBMODE_2,
     MUSIC_SUBMODES,
     PRIORITY_NORMAL,
     VortexController,
@@ -36,8 +40,42 @@ from vortex_driver import (
 )
 
 SAMPLE_RATE = 44100
-FFT_SIZE = 256
+FFT_SIZE = 512
 NUM_BANDS = 16
+
+# Hardware-calibrated Music Mode constants for Mono 75 v1 (adjust MAX_HID_VAL to fine-tune):
+#   - 0x00..0x10 is the hardware deadzone (0 rows lit)
+#   - MIN_HID_VAL (0x18 / 24) lights Row 1
+#   - MAX_HID_VAL (0x60 / 96) lights rows 5-6
+MIN_HID_VAL = MUSIC_MODE2_ACTIVE_MIN  # 0x18 (24)
+MAX_HID_VAL = 0x60                    # 96 (fine-tune top-row ceiling here)
+RAW_SILENCE_FLOOR = 0.01              # Raw audio < 0.01 -> strictly 0x00 (off)
+AUDIO_NOISE_FLOOR = 0.05              # Decayed normalized level < 0.05 -> strictly 0x00 (off)
+BASE_GAIN = 8.0                       # Multiplied by dynamic delta & (amplitude / 100.0)
+FLOOR_EMA_TAU_SEC = 1.5               # ~1.5s slow baseline floor EMA for dense tracks
+FLOOR_SUBTRACT_RATIO = 0.75           # dynamic = max(0.0, raw - floor * 0.75)
+AUDIO_FAST_DECAY = 0.55               # Fast drop per 66ms tick on normalized 0.0..1.0 level
+
+
+def map_audio_level_to_hid(
+    norm_level: float,
+    submode: int = MUSIC_SUBMODE_2,
+) -> int:
+    """Map normalized decayed level [0.0..1.0] to a calibrated HID byte [0x00, 0x18..MAX_HID_VAL].
+
+    Below `AUDIO_NOISE_FLOOR` (0.05), strictly returns 0x00 (never floors silence to 0x18).
+    Above the floor, maps linearly across:
+      - Music Mode 2 (0x02): [MIN_HID_VAL (0x18 / 24) .. MAX_HID_VAL (0x60 / 96)]
+      - Music Mode 1 (0x01): [0x02 (2)                .. MAX_HID_VAL (0x60 / 96)]
+    """
+    level = max(0.0, min(1.0, float(norm_level)))
+    if level < AUDIO_NOISE_FLOOR:
+        return 0
+
+    active_norm = (level - AUDIO_NOISE_FLOOR) / (1.0 - AUDIO_NOISE_FLOOR)
+    active_min = MIN_HID_VAL if submode == MUSIC_SUBMODE_2 else 0x02
+    raw_byte = int(round(active_min + active_norm * (MAX_HID_VAL - active_min)))
+    return max(active_min, min(MAX_HID_VAL, raw_byte))
 
 try:
     import numpy as _np  # type: ignore
@@ -115,114 +153,176 @@ def _build_band_bins(sample_rate: int, fft_size: int, num_bands: int) -> list[tu
 
 
 class SpectrumAnalyzer:
-    """Converts PCM mono samples into 16 spectrum bars and a single HID amplitude byte."""
+    """Converts raw PCM mono slices into 16 spectrum bars and a snappy beat-reactive HID byte."""
 
     def __init__(self, sample_rate: int = SAMPLE_RATE) -> None:
         self.sample_rate = sample_rate
         self._band_bins = _build_band_bins(sample_rate, FFT_SIZE, NUM_BANDS)
         self._smooth_level = 0.0
+        self._baseline_floor = 0.0
+        self._last_raw = 0.0
+        self._last_scaled = 0.0
         self._smooth_bands = [0.0] * NUM_BANDS
         self._np_window = _np.hanning(FFT_SIZE) if _np is not None else None
 
+    @property
+    def last_level(self) -> float:
+        return self._smooth_level
+
+    @property
+    def last_raw(self) -> float:
+        return self._last_raw
+
+    @property
+    def last_scaled(self) -> float:
+        return self._last_scaled
+
     def reset(self) -> None:
         self._smooth_level = 0.0
+        self._baseline_floor = 0.0
+        self._last_raw = 0.0
+        self._last_scaled = 0.0
         self._smooth_bands = [0.0] * NUM_BANDS
+
+    @staticmethod
+    def _select_peak_window(samples: list[float]) -> list[float]:
+        """Select the highest-energy FFT_SIZE sub-window within the 66ms capture slice."""
+        n = len(samples)
+        if n <= FFT_SIZE:
+            return [0.0] * (FFT_SIZE - n) + list(samples)
+        hop = FFT_SIZE // 2
+        best_start = n - FFT_SIZE
+        best_peak = -1.0
+        for start in range(0, n - FFT_SIZE + 1, hop):
+            seg = samples[start : start + FFT_SIZE]
+            seg_peak = max(abs(x) for x in seg)
+            if seg_peak >= best_peak:
+                best_peak = seg_peak
+                best_start = start
+        # Always check the latest trailing window too
+        tail_start = n - FFT_SIZE
+        tail_peak = max(abs(x) for x in samples[tail_start:])
+        if tail_peak >= best_peak:
+            best_start = tail_start
+        return samples[best_start : best_start + FFT_SIZE]
 
     def process(
         self,
         samples: list[float],
         amplitude: int,
-        frequency_rate: int,
+        frequency_rate: int = MUSIC_AUDIO_DEFAULT_INTERVAL_MS,
+        submode: int = MUSIC_SUBMODE_2,
     ) -> tuple[int, list[float]]:
-        """Process normalized [-1.0, 1.0] mono audio samples.
+        """Process raw normalized [-1.0, 1.0] mono audio samples (no system volume scaling).
 
         Args:
-            samples: Recent mono samples (at least FFT_SIZE preferred).
-            amplitude: Sensitivity / gain slider value (10..100).
-            frequency_rate: Responsiveness / smoothing slider value (10..100).
+            samples: Recent raw mono PCM samples captured since the previous tick.
+            amplitude: Fixed user sensitivity / gain slider value (10..100).
+            frequency_rate: HID update interval in ms (25..150, default 66ms).
+            submode: Active Music Rhythm firmware submode (1=uniform, 2=VU row bar).
 
         Returns:
-            (hid_even_level [0..100 even], bands_16 [0.0..1.0])
+            (hid_even_level [0x00 or active_min..0x7E even], bands_16 [0.0..1.0])
         """
         if not samples:
-            return self._decay(frequency_rate)
+            self._last_raw = 0.0
+            self._last_scaled = 0.0
+            return self._decay(frequency_rate, submode=submode, force_off=True)
 
-        # Take latest FFT_SIZE window (zero-pad if shorter)
-        if len(samples) >= FFT_SIZE:
-            window_samples = samples[-FFT_SIZE:]
-        else:
-            window_samples = [0.0] * (FFT_SIZE - len(samples)) + list(samples)
-
-        # RMS amplitude
-        sq_sum = 0.0
+        # Pick the hottest 11.6ms window inside the 66ms frame so kick transients are never missed
+        window_samples = self._select_peak_window(samples)
+        win_peak = max(abs(s) for s in window_samples)
+        win_sq = 0.0
         for s in window_samples:
-            sq_sum += s * s
-        rms = math.sqrt(sq_sum / FFT_SIZE)
+            win_sq += s * s
+        win_rms = math.sqrt(win_sq / len(window_samples))
 
-        # Silence noise gate so true silence reliably sends 0x00
-        if rms < 0.0018:
-            return self._decay(frequency_rate)
+        # Raw RMS/peak blend directly from audio capture (no OS volume scaling)
+        raw_level = 0.55 * win_rms + 0.45 * win_peak
+        self._last_raw = raw_level
 
-        # Compute FFT magnitudes
+        # Strict silence gate: if raw < 0.01, immediately output 0x00 (never floor to 0x18)
+        if raw_level < RAW_SILENCE_FLOOR:
+            self._last_scaled = 0.0
+            return self._decay(frequency_rate, submode=submode, force_off=True)
+
+        # Slow ~1.5s EMA baseline floor so loud compressed tracks (e.g. raw=0.20..0.29)
+        # drop cleanly between beats while actual beats punch up sharply.
+        dt_sec = max(
+            MUSIC_AUDIO_MIN_INTERVAL_MS,
+            min(MUSIC_AUDIO_MAX_INTERVAL_MS, int(frequency_rate)),
+        ) / 1000.0
+        floor_alpha = 1.0 - math.exp(-dt_sec / FLOOR_EMA_TAU_SEC)
+        if self._baseline_floor <= 0.0:
+            self._baseline_floor = raw_level * 0.80
+        else:
+            self._baseline_floor += floor_alpha * (raw_level - self._baseline_floor)
+
+        dynamic = max(0.0, raw_level - self._baseline_floor * FLOOR_SUBTRACT_RATIO)
+        amp_scale = max(0.0, min(1.0, float(amplitude) / 100.0))
+        scaled = min(1.0, dynamic * BASE_GAIN * amp_scale)
+        self._last_scaled = scaled
+
+        # Compute 512-pt FFT magnitudes for UI spectrum bands
         if _np is not None and self._np_window is not None:
             arr = _np.asarray(window_samples, dtype=_np.float32) * self._np_window
             mags = (_np.abs(_np.fft.rfft(arr)) * (2.0 / FFT_SIZE)).tolist()
         else:
             mags = _fft_magnitudes_pure(window_samples)
 
-        # Gain curve: amplitude=55 -> ~1.4x, amplitude=100 -> ~3.8x, amplitude=10 -> ~0.25x
-        gain = 0.20 + ((amplitude / 100.0) ** 1.45) * 3.6
-
         raw_bands: list[float] = []
         for idx, (b0, b1) in enumerate(self._band_bins):
             seg = mags[b0:b1]
             mag = max(seg) if seg else 0.0
-            # Gentle high-frequency tilt compensation so treble bars stay lively
-            tilt = 1.0 + (idx / (NUM_BANDS - 1)) * 1.45
-            val = math.log1p(mag * gain * tilt * 14.0) / math.log1p(14.0)
-            raw_bands.append(max(0.0, min(1.0, val)))
+            tilt = 1.0 + (idx / (NUM_BANDS - 1)) * 1.25
+            val = min(1.0, mag * amp_scale * BASE_GAIN * tilt)
+            raw_bands.append(max(0.0, val))
 
-        # Emphasize bass + lower-mid punch for the global keyboard amplitude byte
-        bass_energy = sum(raw_bands[:5]) / 5.0
-        mid_energy = sum(raw_bands[5:11]) / 6.0
-        rms_scaled = min(1.0, (rms * gain * 3.4) ** 0.85)
-        raw_energy = min(1.0, 0.50 * rms_scaled + 0.35 * bass_energy + 0.15 * mid_energy)
+        # Apply instant attack / fast decay to normalized 0.0..1.0 level BEFORE HID mapping
+        interval_ratio = max(
+            0.4, min(2.0, float(frequency_rate) / float(MUSIC_AUDIO_DEFAULT_INTERVAL_MS))
+        )
+        decay_factor = AUDIO_FAST_DECAY ** interval_ratio
 
-        # Frequency Rate controls attack/release responsiveness:
-        #   10 -> very smooth/slow, 65 -> snappy, 100 -> near-instant
-        resp = max(0.1, min(1.0, frequency_rate / 100.0))
-        attack = 0.25 + 0.72 * resp
-        release = 0.10 + 0.58 * resp
+        if scaled >= self._smooth_level:
+            self._smooth_level = scaled  # Instant attack
+        else:
+            self._smooth_level = max(scaled, self._smooth_level * decay_factor)
 
-        alpha_lvl = attack if raw_energy > self._smooth_level else release
-        self._smooth_level += alpha_lvl * (raw_energy - self._smooth_level)
-
-        for i in range(NUM_BANDS):
-            alpha_b = attack if raw_bands[i] > self._smooth_bands[i] else release
-            self._smooth_bands[i] += alpha_b * (raw_bands[i] - self._smooth_bands[i])
-
-        # Map smoothed energy [0..1] -> strictly even HID level [0x00..0x64]
-        # Default sensitivity targets peaks near ~0x44..0x56 (matching capture 0x4E peak)
-        raw_byte = int(round(self._smooth_level * MUSIC_MAX_LEVEL))
-        even_level = max(0, min(MUSIC_MAX_LEVEL, raw_byte)) & ~1
-        if self._smooth_level < 0.025:
-            even_level = 0
-        return even_level, list(self._smooth_bands)
-
-    def _decay(self, frequency_rate: int) -> tuple[int, list[float]]:
-        resp = max(0.1, min(1.0, frequency_rate / 100.0))
-        decay = 0.55 - 0.38 * resp  # higher frequency_rate -> faster fall to 0
-        self._smooth_level *= decay
-        if self._smooth_level < 0.02:
+        if self._smooth_level < AUDIO_NOISE_FLOOR:
             self._smooth_level = 0.0
+
         for i in range(NUM_BANDS):
-            self._smooth_bands[i] *= decay
-            if self._smooth_bands[i] < 0.015:
+            if raw_bands[i] >= self._smooth_bands[i]:
+                self._smooth_bands[i] = raw_bands[i]
+            else:
+                self._smooth_bands[i] = max(raw_bands[i], self._smooth_bands[i] * decay_factor)
+
+        hid_level = map_audio_level_to_hid(self._smooth_level, submode=submode)
+        return hid_level, list(self._smooth_bands)
+
+    def _decay(
+        self,
+        frequency_rate: int = MUSIC_AUDIO_DEFAULT_INTERVAL_MS,
+        submode: int = MUSIC_SUBMODE_2,
+        force_off: bool = False,
+    ) -> tuple[int, list[float]]:
+        interval_ratio = max(
+            0.4, min(2.0, float(frequency_rate) / float(MUSIC_AUDIO_DEFAULT_INTERVAL_MS))
+        )
+        decay_factor = AUDIO_FAST_DECAY ** interval_ratio
+        self._smooth_level = 0.0 if force_off else (self._smooth_level * decay_factor)
+        self._baseline_floor *= 0.80 ** interval_ratio
+        if self._smooth_level < AUDIO_NOISE_FLOOR:
+            self._smooth_level = 0.0
+        if self._baseline_floor < 0.005:
+            self._baseline_floor = 0.0
+        for i in range(NUM_BANDS):
+            self._smooth_bands[i] *= decay_factor
+            if self._smooth_bands[i] < 0.02:
                 self._smooth_bands[i] = 0.0
-        even_level = (int(round(self._smooth_level * MUSIC_MAX_LEVEL)) & ~1)
-        if self._smooth_level < 0.025:
-            even_level = 0
-        return even_level, list(self._smooth_bands)
+        hid_level = 0 if force_off else map_audio_level_to_hid(self._smooth_level, submode=submode)
+        return hid_level, list(self._smooth_bands)
 
 
 # ---------------------------------------------------------------------------
@@ -412,22 +512,25 @@ def open_system_loopback() -> _BaseLoopbackReader:
 # ---------------------------------------------------------------------------
 
 class MusicRhythmWorker:
-    """Non-blocking background worker: audio loopback -> FFT -> 25 FPS HID stream."""
+    """Non-blocking background worker: audio loopback -> FFT -> 66ms (configurable) HID stream."""
 
     def __init__(
         self,
         controller: VortexController,
         submode: int = MUSIC_SUBMODE_1,
-        amplitude: int = 55,
-        frequency_rate: int = 65,
+        amplitude: int = 100,
+        frequency_rate: int = MUSIC_AUDIO_DEFAULT_INTERVAL_MS,
         on_frame: Callable[[int, list[float], str, str], None] | None = None,
         on_error: Callable[[str], None] | None = None,
         on_stopped: Callable[[], None] | None = None,
     ) -> None:
         self._controller = controller
         self._submode = submode if submode in MUSIC_SUBMODES else MUSIC_SUBMODE_1
-        self._amplitude = amplitude
-        self._frequency_rate = frequency_rate
+        self._amplitude = max(0, min(100, int(amplitude)))
+        self._frequency_rate = max(
+            MUSIC_AUDIO_MIN_INTERVAL_MS,
+            min(MUSIC_AUDIO_MAX_INTERVAL_MS, int(frequency_rate)),
+        )
         self._on_frame = on_frame
         self._on_error = on_error
         self._on_stopped = on_stopped
@@ -456,11 +559,14 @@ class MusicRhythmWorker:
 
     def set_amplitude(self, value: int) -> None:
         with self._lock:
-            self._amplitude = max(10, min(100, int(value)))
+            self._amplitude = max(0, min(100, int(value)))
 
     def set_frequency_rate(self, value: int) -> None:
         with self._lock:
-            self._frequency_rate = max(10, min(100, int(value)))
+            self._frequency_rate = max(
+                MUSIC_AUDIO_MIN_INTERVAL_MS,
+                min(MUSIC_AUDIO_MAX_INTERVAL_MS, int(value)),
+            )
 
     def start(self) -> None:
         if self.is_running:
@@ -491,8 +597,9 @@ class MusicRhythmWorker:
         self._reader = None
 
     def _audio_loop(self, reader: _BaseLoopbackReader) -> None:
-        chunk_frames = max(256, int(reader.sample_rate * 0.020))  # ~20ms reads
-        ring_limit = FFT_SIZE * 2
+        chunk_frames = max(256, int(reader.sample_rate * 0.015))  # ~15ms low-latency reads
+        # Retain up to ~160ms of PCM so even 100-150ms HID intervals never drop beat transients
+        ring_limit = max(FFT_SIZE * 2, int(reader.sample_rate * 0.160))
         try:
             while not self._stop_event.is_set():
                 chunk = reader.read_chunk(chunk_frames)
@@ -536,9 +643,14 @@ class MusicRhythmWorker:
                     self._latest_samples = []
                     submode = self._submode
                     amp = self._amplitude
-                    freq = self._frequency_rate
+                    freq_ms = self._frequency_rate
 
-                level, bands = analyzer.process(samples, amplitude=amp, frequency_rate=freq)
+                level, bands = analyzer.process(
+                    samples,
+                    amplitude=amp,
+                    frequency_rate=freq_ms,
+                    submode=submode,
+                )
                 payload = build_music_report(level, submode=submode)
                 sent = session.send(payload, priority=PRIORITY_NORMAL)
 
@@ -546,7 +658,11 @@ class MusicRhythmWorker:
                     hex_str = " ".join(f"{b:02x}" for b in payload[:7])
                     self._on_frame(level, bands, hex_str, reader.backend_name)
 
-                next_tick += MUSIC_STREAM_INTERVAL_SEC
+                interval_sec = max(
+                    MUSIC_AUDIO_MIN_INTERVAL_MS,
+                    min(MUSIC_AUDIO_MAX_INTERVAL_MS, freq_ms),
+                ) / 1000.0
+                next_tick += interval_sec
                 sleep_s = next_tick - time.perf_counter()
                 if sleep_s > 0:
                     self._stop_event.wait(sleep_s)
