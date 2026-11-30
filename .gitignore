@@ -1,0 +1,32 @@
+# Proprietary vendor assets & captures
+skins/
+skins_backup/
+*.exe
+*.dll
+1033.lan
+KB-K102.xml
+*.pcapng
+*.pcap
+music*.json
+vortex_music*.json
+vortex_backlight.json
+
+# Reverse-engineering / one-off capture scripts
+parse_capture.py
+parse_music.py
+calibrate_music2.py
+
+# User configuration & logs
+config.json
+*.log
+
+# Python & virtual environments
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+build/
+dist/
+*.egg-info/

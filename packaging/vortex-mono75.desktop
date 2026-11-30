@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=VortexSeries Mono 75 v1
+GenericName=Keyboard Control Center
+Comment=Control Center for VortexSeries Mono 75 v1 mechanical keyboard
+Exec=/usr/bin/mono75-control
+Icon=vortex-mono75
+Terminal=false
+Categories=Utility;HardwareSettings;Settings;
+Keywords=keyboard;vortex;mono75;backlight;hid;macros;keybinds;
+StartupWMClass=vortex-mono75
+StartupNotify=false
